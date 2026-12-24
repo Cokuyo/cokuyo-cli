@@ -1,0 +1,412 @@
+//! The commands against a simulated server, which answers what each test tells it.
+
+mod common;
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use axum::Router;
+use axum::body::{Bytes, to_bytes};
+use axum::extract::Request;
+use axum::http::StatusCode;
+use axum::http::header::CONTENT_TYPE;
+use cokuyo::api;
+use cokuyo::api::folder_ref::Folder as At;
+use cokuyo::api::role_ref::Role as Which;
+use common::{Person, Said};
+use prost::Message;
+
+const PASSWORD: &str = "grey pump by the river\n";
+
+/// The messages of the login, which the SDK keeps for itself.
+#[derive(Clone, PartialEq, Message)]
+struct Session {
+    #[prost(string, tag = "1")]
+    access_token: String,
+    #[prost(int64, tag = "2")]
+    expires_us: i64,
+    #[prost(string, tag = "3")]
+    refresh_token: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct WithSession {
+    #[prost(message, optional, tag = "1")]
+    session: Option<Session>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct Refresh {
+    #[prost(string, tag = "1")]
+    refresh_token: String,
+}
+
+/// What was asked, as `POST /api/v1/users`, with its body.
+type Asked = (String, Bytes);
+type Answer = Result<Vec<u8>, (StatusCode, api::Error)>;
+
+struct Server {
+    address: String,
+    asked: Arc<Mutex<Vec<Asked>>>,
+}
+
+impl Server {
+    /// `answer` is for everything but the login.
+    async fn start(
+        answer: impl Fn(&str, &Bytes) -> Answer + Clone + Send + Sync + 'static,
+    ) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
+        let listener = listener.expect("a free port");
+        let port = listener.local_addr().expect("an address").port();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let all = Arc::clone(&asked);
+        let app = Router::new().fallback(move |request: Request| async move {
+            let what = format!("{} {}", request.method(), request.uri());
+            let body = to_bytes(request.into_body(), usize::MAX).await;
+            let body = body.expect("a body");
+            all.lock()
+                .expect("whole")
+                .push((what.clone(), body.clone()));
+            let done = match what.as_str() {
+                "POST /api/v1/auth/login" | "POST /api/v1/auth/service-login" => {
+                    Ok(session("refresh", Duration::from_secs(900)))
+                }
+                "GET /api/v1/auth/me" => Ok(me()),
+                _ => answer(&what, &body),
+            };
+            let (status, body) = match done {
+                Ok(body) => (StatusCode::OK, body),
+                Err((status, error)) => (status, error.encode_to_vec()),
+            };
+            (status, [(CONTENT_TYPE, "application/x-protobuf")], body)
+        });
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        Self {
+            address: format!("http://localhost:{port}"),
+            asked,
+        }
+    }
+
+    /// The bodies of what was asked at an address.
+    fn asked<T: Message + Default>(&self, what: &str) -> Vec<T> {
+        let asked = self.asked.lock().expect("whole");
+        let bodies = asked.iter().filter(|(asked, _)| asked == what);
+        bodies
+            .map(|(_, body)| T::decode(body.clone()).expect("the message"))
+            .collect()
+    }
+
+    fn log_in(&self, name: &str) -> Person {
+        let person = Person::new(name);
+        let login = ["login", &self.address, "--email", "Ana@example.com"];
+        let login = [&login[..], &["--password-stdin", "--no-keychain"]].concat();
+        let said = person.run_with(&login, PASSWORD);
+        said.says("Logged in to Planta Norte as Ana.");
+        person
+    }
+}
+
+/// A session with this refresh token.
+fn session(refresh: &str, lasts: Duration) -> Vec<u8> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let end = now.expect("after 1970") + lasts;
+    let session = Session {
+        access_token: "access".to_owned(),
+        expires_us: i64::try_from(end.as_micros()).expect("not so late"),
+        refresh_token: refresh.to_owned(),
+    };
+    let answer = WithSession {
+        session: Some(session),
+    };
+    answer.encode_to_vec()
+}
+
+fn me() -> Vec<u8> {
+    let account = api::GetCurrentAccountResponse {
+        tenant_name: "Planta Norte".to_owned(),
+        account: 1,
+        name: "Ana".to_owned(),
+        ..Default::default()
+    };
+    account.encode_to_vec()
+}
+
+fn refuse(status: StatusCode, code: api::ErrorCode, message: &str) -> Answer {
+    let error = api::Error {
+        code: code.into(),
+        message: message.to_owned(),
+        ..Default::default()
+    };
+    Err((status, error))
+}
+
+fn not_asked(what: &str) -> Answer {
+    panic!("nobody should ask {what}")
+}
+
+fn user(id: u64, name: &str, role: Which) -> api::User {
+    api::User {
+        id,
+        name: name.to_owned(),
+        email: format!("{}@example.com", name.to_lowercase()),
+        roles: vec![api::RoleRef { role: Some(role) }],
+        active: id != 2,
+        ..Default::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_logs_in_and_out() {
+    let server = Server::start(|what, _| match what {
+        "POST /api/v1/auth/logout" => Ok(Vec::new()),
+        _ => not_asked(what),
+    })
+    .await;
+    let person = server.log_in("whole");
+    let host = server.address.trim_start_matches("http://");
+    let name = host.replace(':', "-");
+    let whoami = format!(
+        "Name     Ana\nEmail    ana@example.com\nTenant   Planta Norte\n\
+         Server   {}\nContext  {name}",
+        server.address
+    );
+    person.run(&["whoami"]).gives(&whoami);
+    let list = person.run(&["context", "--output", "json"]);
+    list.says("\"current\": true");
+    assert!(!list.out.contains("refresh"), "{list:?}");
+
+    person.run(&["logout"]).says("Logged out.");
+    let ended = "the session of ana@example.com at http://localhost";
+    person.run(&["whoami"]).fails(ended);
+    person.run(&["context", "remove", &name]).says("is removed");
+    person.run(&["whoami"]).fails("nobody is logged in");
+}
+
+/// Each refresh token works only once, and here no access token lasts, so every
+/// command needs another.
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_at_once_take_turns_with_the_session() {
+    let next = Arc::new(Mutex::new("refresh".to_owned()));
+    let server = Server::start(move |what, body| {
+        assert_eq!(what, "POST /api/v1/auth/refresh");
+        let asked = Refresh::decode(body.clone()).expect("the message");
+        let mut next = next.lock().expect("whole");
+        if asked.refresh_token != *next {
+            let code = api::ErrorCode::Unauthenticated;
+            return refuse(StatusCode::UNAUTHORIZED, code, "it was already used");
+        }
+        next.push('+');
+        Ok(session(&next, Duration::ZERO))
+    })
+    .await;
+    let person = server.log_in("turns");
+    let file = std::fs::read_dir(&person.folder).expect("a folder");
+    let file = file
+        .map(|file| file.expect("read").path())
+        .find(|path| path.extension().is_some_and(|end| end == "session"));
+    let WithSession { session: kept } =
+        WithSession::decode(session("refresh", Duration::ZERO).as_slice()).expect("a session");
+    let kept = kept.expect("a session").encode_to_vec();
+    std::fs::write(file.expect("the session"), kept).expect("written");
+
+    let all: Vec<_> = (0..8)
+        .map(|_| person.command(&["whoami"]).spawn().expect("started"))
+        .collect();
+    for command in all {
+        let said = Said::from(command.wait_with_output().expect("ended"));
+        said.says("Planta Norte");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_logs_in_with_its_token() {
+    let server = Server::start(|what, _| not_asked(what)).await;
+    let mut program = Person::new("program");
+    program.variables = vec![("COKUYO_TOKEN", "cky_1".to_owned())];
+    program.run(&["whoami"]).fails("COKUYO_ADDRESS");
+    let address = server.address.clone();
+    program.variables.push(("COKUYO_ADDRESS", address));
+    program.run(&["whoami"]).says("Planta Norte");
+    let other = program.run(&["whoami", "--context", "plant"]);
+    other.fails("COKUYO_TOKEN is set");
+    assert!(!program.folder.exists(), "it keeps nothing");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_has_every_page() {
+    let server = Server::start(|what, _| match what {
+        "GET /api/v1/users" => {
+            let answer = api::ListUsersResponse {
+                users: vec![user(1, "Ana", Which::BuiltIn(4))],
+                next_cursor: "more".to_owned(),
+            };
+            Ok(answer.encode_to_vec())
+        }
+        "GET /api/v1/users?cursor=more" => {
+            let answer = api::ListUsersResponse {
+                users: vec![user(2, "Luis", Which::Custom(7))],
+                ..Default::default()
+            };
+            Ok(answer.encode_to_vec())
+        }
+        "GET /api/v1/roles" => {
+            let role = api::Role {
+                id: 7,
+                name: "Night\u{1b}[2J".to_owned(),
+                ..Default::default()
+            };
+            let answer = api::ListRolesResponse {
+                roles: vec![role],
+                ..Default::default()
+            };
+            Ok(answer.encode_to_vec())
+        }
+        _ => not_asked(what),
+    })
+    .await;
+    let person = server.log_in("pages");
+    person.run(&["users", "list"]).gives(
+        "ID  NAME  EMAIL             ROLES                 STATE\n\
+         1   Ana   ana@example.com   tenant-administrator  active\n\
+         2   Luis  luis@example.com  Night\\u{1b}[2J        not active",
+    );
+    let json = person.run(&["users", "list", "-o", "json"]);
+    let json: serde_json::Value = serde_json::from_str(&json.out).expect("JSON");
+    assert_eq!(json["users"][1]["id"], "2");
+    assert_eq!(
+        json["users"][0]["roles"][0]["builtIn"],
+        "BUILT_IN_ROLE_TENANT_ADMINISTRATOR"
+    );
+    assert!(json.get("nextCursor").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_is_confirmed() {
+    const EDIT: &str = "POST /api/v1/namespace/edit";
+    let server = Server::start(|what, _| match what {
+        // The first is a variable, and the second is not.
+        "GET /api/v1/namespace/variables?paths=%2Fnorth%2Fspeed&paths=%2Fnorth%2Fline1" => {
+            let found = api::LocatedVariable::default();
+            let found = api::variable_description::Result::Variable(found);
+            let missing = api::variable_description::Result::Error(api::Error::default());
+            let variables = [found, missing].map(|result| api::VariableDescription {
+                result: Some(result),
+            });
+            let answer = api::DescribeVariablesResponse {
+                variables: variables.into(),
+            };
+            Ok(answer.encode_to_vec())
+        }
+        EDIT => Ok(Vec::new()),
+        _ => not_asked(what),
+    })
+    .await;
+    let person = server.log_in("remove");
+    let remove = ["namespace", "remove", "/north/speed", "/north/line1"];
+    person.run(&remove).fails("add --yes");
+    assert!(server.asked::<api::EditNamespaceRequest>(EDIT).is_empty());
+
+    person
+        .run(&[&remove[..], &["--yes"]].concat())
+        .gives("Removed.");
+    let asked = server.asked::<api::EditNamespaceRequest>(EDIT);
+    let edits: Vec<_> = asked[0]
+        .edits
+        .iter()
+        .map(|edit| edit.edit.clone())
+        .collect();
+    let folder = api::FolderRef {
+        folder: Some(At::Path("/north/line1".to_owned())),
+    };
+    let variable = api::VariableRef {
+        variable: Some(api::variable_ref::Variable::Path("/north/speed".to_owned())),
+    };
+    assert_eq!(
+        edits,
+        [
+            Some(api::namespace_edit::Edit::RemoveVariable(variable)),
+            Some(api::namespace_edit::Edit::RemoveFolder(folder)),
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yaml_that_is_wrong_says_each_line() {
+    let server = Server::start(|what, body| {
+        assert_eq!(what, "POST /api/v1/namespace/import?folder=%2F");
+        assert_eq!(body, "a: 1\nb: 2\n");
+        let item = |line: u32| api::ItemError {
+            position: line,
+            error: Some(api::Error {
+                message: format!("line {line}: it is wrong"),
+                target: Some(api::error::Target::Field("yaml".to_owned())),
+                ..Default::default()
+            }),
+        };
+        let error = api::Error {
+            code: api::ErrorCode::InvalidRequest.into(),
+            items: vec![item(1), item(2)],
+            ..Default::default()
+        };
+        Err((StatusCode::BAD_REQUEST, error))
+    })
+    .await;
+    let person = server.log_in("yaml");
+    let said = person.run_with(&["namespace", "apply", "-"], "a: 1\nb: 2\n");
+    said.fails("2 things are wrong\n  line 1: it is wrong\n  line 2: it is wrong\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_token_is_the_only_result() {
+    const CREATE: &str = "POST /api/v1/tokens";
+    let server = Server::start(|what, _| match what {
+        "GET /api/v1/service-accounts" => {
+            let account = api::ServiceAccount {
+                id: 5,
+                name: "Recipes".to_owned(),
+                ..Default::default()
+            };
+            let answer = api::ListServiceAccountsResponse {
+                service_accounts: vec![account],
+                ..Default::default()
+            };
+            Ok(answer.encode_to_vec())
+        }
+        CREATE => {
+            let answer = api::CreateServiceTokenResponse {
+                secret: "cky_secret".to_owned(),
+                ..Default::default()
+            };
+            Ok(answer.encode_to_vec())
+        }
+        _ => not_asked(what),
+    })
+    .await;
+    let person = server.log_in("token");
+    let create = ["tokens", "create", "Recipes"];
+    person.run(&create).gives("cky_secret");
+    person
+        .run(&[&create[..], &["--expires-in", "90d"]].concat())
+        .gives("cky_secret");
+    let asked = server.asked::<api::CreateServiceTokenRequest>(CREATE);
+    assert_eq!(asked[0].account, 5);
+    assert!(asked[0].expires_us.is_none() && asked[1].expires_us.is_some());
+    person
+        .run(&["tokens", "create", "Other"])
+        .fails("there is no service account Other");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_server_refuses_is_said() {
+    let server = Server::start(|_, _| {
+        let code = api::ErrorCode::PermissionDenied;
+        refuse(StatusCode::FORBIDDEN, code, "the account has no permission")
+    })
+    .await;
+    let person = server.log_in("refused");
+    for command in [&["tenant", "settings"][..], &["roles", "list"]] {
+        person.run(command).fails("the account has no permission");
+    }
+    let usage = person.run(&["values", "write", "/north/speed"]);
+    assert_eq!(usage.code, Some(2), "{usage:?}");
+}

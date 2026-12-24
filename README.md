@@ -1,2 +1,81 @@
-# cokuyo-cli
-Command-line tool for Cokuyo, built on the Rust SDK.
+# cokuyo
+
+The command of [Cokuyo](https://github.com/Cokuyo), a SCADA platform. It works
+with the variables of a server and administers it, from a terminal or a script.
+
+```sh
+cokuyo login https://planta-norte
+cokuyo values watch /north/line1/temperature
+cokuyo values write /north/pump1/start true
+cokuyo namespace apply line1.yaml
+cokuyo users list --output json
+```
+
+It uses the public [Rust SDK](https://github.com/Cokuyo/cokuyo-rust) and nothing
+else, so it can do what the account that logged in may do. Until version 1.0,
+anything may change.
+
+## Installing it
+
+For now it is compiled from its source, with [Rust](https://rustup.rs):
+
+```sh
+cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
+```
+
+## Commands
+
+`cokuyo <command> --help` explains each one.
+
+| Command | What it does |
+| --- | --- |
+| `login`, `logout`, `whoami`, `password` | Log in to a server, log out, show who is logged in, change your password. |
+| `context` | The servers where you logged in. `context use <name>` goes to another. |
+| `values` | `read`, `write` and `watch` variables. |
+| `namespace` | `show` the tree, `rename`, `move` and `remove` folders and variables, `apply` a YAML file and `export` it. |
+| `tenant settings` | Show the settings, `set` them and `reset` them. |
+| `users`, `roles`, `service-accounts`, `tokens` | Who may log in, and what they may do. |
+
+What removes something asks first. A script answers with `--yes`.
+
+## Logging in
+
+- **The password** is asked in the terminal, or read from the standard input with
+  `--password-stdin`. It is never an option, which the other users of the machine
+  would see.
+- **The session** is kept in the keychain of the operating system. Where there is
+  none, or with `--no-keychain`, it is kept in a file that only you can read, and
+  the login says so.
+- **The server.** When its certificate is not trusted, the first login shows the
+  fingerprint of its key and asks whether to trust it. Compare it with the one that
+  `cokuyo-server init` showed. If the key changes later, the command refuses to
+  connect.
+
+The contexts are in `~/.config/cokuyo`, or `%APPDATA%\cokuyo` in Windows.
+`COKUYO_CONFIG` gives another folder.
+
+## In a script
+
+A script logs in as a program, with the token of a service account, and keeps
+nothing:
+
+| Variable | What it has |
+| --- | --- |
+| `COKUYO_ADDRESS` | The server, such as `https://planta-norte`. |
+| `COKUYO_TOKEN` | The token, from `cokuyo tokens create`. |
+| `COKUYO_KEY` | The fingerprint of the key of the server, if its certificate is not trusted. |
+
+`--output json` gives the result in the JSON of the REST API. `values watch` gives
+one JSON in each line. The result goes to the standard output, and everything else
+to the standard error.
+
+| Code | What it means |
+| --- | --- |
+| 0 | It is done. |
+| 1 | It is not done, and the standard error says why. |
+| 2 | The command is not well written. |
+| 3 | A write had no answer, so it may be done or not. Look at the variable before writing it again. |
+
+## License
+
+MIT; see [LICENSE](LICENSE).
