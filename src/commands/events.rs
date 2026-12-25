@@ -89,11 +89,22 @@ enum Category {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
-enum Priority {
+pub(super) enum Priority {
     Low,
     Medium,
     High,
     Critical,
+}
+
+impl From<Priority> for AlarmPriority {
+    fn from(priority: Priority) -> Self {
+        match priority {
+            Priority::Low => Self::Low,
+            Priority::Medium => Self::Medium,
+            Priority::High => Self::High,
+            Priority::Critical => Self::Critical,
+        }
+    }
 }
 
 pub(crate) async fn run(events: Events, client: &Client, output: &Output) -> Result<()> {
@@ -105,12 +116,7 @@ pub(crate) async fn run(events: Events, client: &Client, output: &Output) -> Res
         Category::Access => EventCategory::Access,
     });
     let categories: Vec<_> = categories.collect();
-    let priority = events.priority.map(|priority| match priority {
-        Priority::Low => AlarmPriority::Low,
-        Priority::Medium => AlarmPriority::Medium,
-        Priority::High => AlarmPriority::High,
-        Priority::Critical => AlarmPriority::Critical,
-    });
+    let priority = events.priority.map(AlarmPriority::from);
     find(events.search, &categories, priority, client, output).await
 }
 
@@ -258,7 +264,7 @@ fn row(event: &api::Event, zone: &TimeZone) -> [String; 5] {
     ]
 }
 
-fn author(author: &api::EventAuthor) -> String {
+pub(super) fn author(author: &api::EventAuthor) -> String {
     let kind = name_of(author.kind().as_str_name(), "EVENT_AUTHOR_KIND_");
     match (author.name.as_str(), author.id) {
         ("", Some(id)) => format!("{kind} {id}"),
@@ -276,9 +282,17 @@ fn about(event: &api::Event) -> String {
     }
 }
 
+/// The kinds that are about telling somebody of an alarm.
+const TELL: [&str; 3] = [
+    "alarm_escalated",
+    "notification_sent",
+    "notification_failed",
+];
+
 /// What a person wants to know of it at once. The JSON has everything.
 fn details(event: &api::Event, zone: &TimeZone) -> String {
     let mut details = Vec::new();
+    let tells = TELL.contains(&event.kind.as_str());
     if event.refused.is_some() {
         let mut why = match event.refused() {
             ErrorCode::Unspecified => "refused".to_owned(),
@@ -293,13 +307,24 @@ fn details(event: &api::Event, zone: &TimeZone) -> String {
         details.extend(change(&event.before, &event.after));
     }
     if !event.failure.is_empty() {
-        details.push(format!("not taken: {}", event.failure));
+        let what = if tells { "not sent" } else { "not taken" };
+        details.push(format!("{what}: {}", event.failure));
     }
     if !event.message.is_empty() {
         details.push(event.message.clone());
     }
-    if details.is_empty() {
-        details.extend(fields(&read(&event.details), zone));
+    if let Some(rule) = event.object.as_ref().filter(|_| tells) {
+        details.push(format!("rule: {}", rule.name));
+    }
+    if details.is_empty() || tells {
+        let mut rest = read(&event.details);
+        // A person knows it by its name.
+        if let Some(rest) = rest.as_object_mut()
+            && let Some(name) = rest.remove("notifier_name")
+        {
+            rest.insert("notifier".to_owned(), name);
+        }
+        details.extend(fields(&rest, zone));
     }
     details.join("; ")
 }

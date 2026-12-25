@@ -41,7 +41,7 @@ impl Failure {
         }
     }
 
-    /// 3 for a write that may be done or not, which a script must not take for
+    /// 3 for a write, or something done to an alarm, that may be done or not, which a script must not take for
     /// one that failed, and 4 for a journal that is not whole. Clap gives 2 when the
     /// command is not well written.
     pub(crate) fn exit_code(&self) -> ExitCode {
@@ -56,7 +56,7 @@ impl Failure {
 fn explain(error: &Error) -> String {
     match error {
         Error::Server(refused) => refusal(refused),
-        Error::WriteUnknown => format!("{error}. Look at the variable before writing it again."),
+        Error::WriteUnknown => format!("{error}. Look at how it is before doing it again."),
         _ => error.to_string(),
     }
 }

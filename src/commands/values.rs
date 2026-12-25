@@ -96,7 +96,7 @@ pub(super) fn read_variable(text: &str) -> std::result::Result<VariableRef, Stri
     })
 }
 
-fn read_duration(text: &str) -> std::result::Result<Duration, String> {
+pub(super) fn read_duration(text: &str) -> std::result::Result<Duration, String> {
     let duration: SignedDuration = text
         .parse()
         .map_err(|error: jiff::Error| error.to_string())?;
@@ -382,7 +382,7 @@ fn current_json(id: u64, value: Option<&Value>) -> Json {
 }
 
 /// A `Value` of the protocol, in its JSON.
-fn value_json(value: &Value) -> Json {
+pub(super) fn value_json(value: &Value) -> Json {
     let data = match &value.data {
         Data::Int(value) => json!({ "intValue": value.to_string() }),
         // JSON has no other way to write these.
