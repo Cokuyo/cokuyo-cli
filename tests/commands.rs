@@ -543,3 +543,73 @@ async fn the_state_of_the_history_is_shown() {
         .run(&["history", "status"])
         .gives("Batches behind  3\nSize            1.2 MB");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_defines_an_external_driver() {
+    const CREATE: &str = "POST /api/v1/integrations";
+    let server = Server::start(|what, body| match what {
+        "GET /api/v1/profiles" => Ok(api::ListProfilesResponse::default().encode_to_vec()),
+        "GET /api/v1/integrations" => Ok(api::ListIntegrationsResponse::default().encode_to_vec()),
+        CREATE => {
+            let asked = api::CreateIntegrationRequest::decode(body.clone()).expect("the message");
+            if asked.name == "Lathe" {
+                let of_point = api::Error {
+                    message: "it is already in the table".to_owned(),
+                    target: Some(api::error::Target::Field("variable".to_owned())),
+                    ..Default::default()
+                };
+                let item = api::ItemError {
+                    position: 1,
+                    error: Some(of_point),
+                };
+                let error = api::Error {
+                    code: api::ErrorCode::InvalidRequest.into(),
+                    items: vec![item],
+                    ..Default::default()
+                };
+                return Err((StatusCode::BAD_REQUEST, error));
+            }
+            let answer = api::CreateIntegrationResponse {
+                token: "cky_secret".to_owned(),
+                ..Default::default()
+            };
+            Ok(answer.encode_to_vec())
+        }
+        _ => not_asked(what),
+    })
+    .await;
+    let person = server.log_in("integrations");
+    let apply = ["integrations", "apply", "-"];
+    let yaml = "\
+integrations:
+  Oven:
+    plugin: external
+    points:
+      - {variable: /oven/**, access: read-write}
+";
+    person
+        .run_with(&apply, yaml)
+        .gives("Oven is created. Its token, which is not shown again: cky_secret");
+    let asked = server.asked::<api::CreateIntegrationRequest>(CREATE);
+    assert_eq!(asked[0].plugin, "external");
+    assert_eq!(asked[0].points[0].access(), api::PointAccess::ReadWrite);
+
+    let repeated = "\
+integrations:
+  Lathe:
+    plugin: external
+    points: [{variable: /a, access: read}, {variable: /b, access: read}]
+";
+    person
+        .run_with(&apply, repeated)
+        .fails("Lathe: /b: variable: it is already in the table");
+    let without = yaml.replace("access: read-write", "profile: Percent");
+    person
+        .run_with(&apply, &without)
+        .fails("Oven: there is no profile Percent");
+    person
+        .run_with(&apply, "integrations:\n  Oven: {plugins: external}\n")
+        .fails("plugins");
+    let asked = server.asked::<api::CreateIntegrationRequest>(CREATE);
+    assert_eq!(asked.len(), 2, "nothing else was asked");
+}

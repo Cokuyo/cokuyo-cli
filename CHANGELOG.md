@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
+- `integrations`: they are defined in a YAML file with `apply` and `export`, shown, started,
+  stopped and removed. An External driver gets its token, which can be replaced and revoked.
+- `profiles`: the conversion profiles, which are defined in the same file.
 - `history`: what variables had in the past, as a table, as JSON or as a CSV or Parquet
   file, and `history status`.
 

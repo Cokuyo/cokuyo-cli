@@ -35,6 +35,8 @@ cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
 | `values` | `read`, `write` and `watch` variables. |
 | `history` | Show what variables had in the past, or download it as CSV or Parquet. `history status` tells how the history is. |
 | `namespace` | `show` the tree, `rename`, `move` and `remove` folders and variables, `apply` a YAML file and `export` it. |
+| `integrations` | `list` and `show` them, `apply` a YAML file and `export` it, `enable`, `disable`, `rename` and `remove` them, see the `plugins`, and give the token of an External driver. |
+| `profiles` | `list` and `remove` the conversion profiles. |
 | `tenant settings` | Show the settings, `set` them and `reset` them. |
 | `users`, `roles`, `service-accounts`, `tokens` | Who may log in, and what they may do. |
 
@@ -51,6 +53,34 @@ Without `--every`, it shows each value when there are few, and intervals when th
 many. A download has them all. The days are those of the plant, whose time zone is the
 setting `general.time_zone`. A file has its name only once it is whole: until then it
 ends in `.part`.
+
+## Integrations in a file
+
+`cokuyo integrations apply plant.yaml` creates what the file has and the tenant does
+not, and changes the rest to be as it says. It removes nothing, and one that is already
+so goes on without a stop.
+
+```yaml
+profiles:
+  Pressure 0-10 bar:
+    - {plugin: linear-scale, settings: {raw_low: 4, raw_high: 20, low: 0, high: 10}}
+integrations:
+  Water:
+    plugin: totalizer
+    settings: {per: minute}
+    points:
+      - {variable: /north/flow, columns: {is: rate}}
+      - {variable: /north/liters, columns: {is: total}}
+  Oven:
+    plugin: external
+    points:
+      - {variable: /north/oven/**, access: read-write}
+      - {variable: /north/order, access: read}
+```
+
+`cokuyo integrations plugins <id>` shows the settings and columns of a plugin. An
+`external` one is a program of your own that uses an SDK: `apply` gives its token once.
+Secrets go in `secrets`, and `export` never writes them.
 
 ## Logging in
 

@@ -32,8 +32,8 @@ struct Plant {
 }
 
 impl Plant {
-    fn new() -> Self {
-        let name = format!("cokuyo-cli-plant-{}", std::process::id());
+    fn new(name: &str) -> Self {
+        let name = format!("cokuyo-cli-plant-{}-{name}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         std::fs::create_dir_all(&folder).expect("a folder");
         // Both are taken at once, so that they are not the same.
@@ -126,7 +126,7 @@ impl Drop for Plant {
 #[test]
 #[ignore = "it needs a server, in COKUYO_SERVER"]
 fn a_plant_is_worked_with_from_a_terminal() {
-    let mut plant = Plant::new();
+    let mut plant = Plant::new("terminal");
     let ana = Person::new("ana");
     let address = plant.address();
     let login = [
@@ -253,7 +253,7 @@ north:
     luis.run(&["values", "write", SPEED, "1300"])
         .gives("Written.");
     luis.run(&["values", "write", "/north/boxes", "1"])
-        .fails("/north/boxes: the account has no permission");
+        .fails("/north/boxes: there is no permission for it");
     ana.run(&["users", "deactivate", "luis@example.com"])
         .says("no longer");
     luis.run(&["whoami"]).fails("has ended; use `cokuyo login");
@@ -323,4 +323,102 @@ north:
     std::fs::write(&contexts, known).expect("written");
     ana.run(&["logout"]).says("Logged out.");
     ana.run(&["context", "remove", "plant"]).says("is removed");
+}
+
+const HALL: &str = "\
+profiles:
+  Percent:
+    - {plugin: linear-scale, settings: {raw_low: 0, raw_high: 100, low: 0, high: 1}}
+integrations:
+  Water:
+    plugin: totalizer
+    settings: {per: minute}
+    points:
+      - {variable: /hall/flow, columns: {is: rate}}
+      - {variable: /hall/total, columns: {is: total}}
+  Oven:
+    plugin: external
+    points:
+      - {variable: /hall/oven/*, access: read-write}
+      - {variable: /hall/flow, access: read}
+";
+
+#[test]
+#[ignore = "it needs a server, in COKUYO_SERVER"]
+fn integrations_are_defined_in_a_file() {
+    let plant = Plant::new("integrations");
+    let ana = Person::new("ana-integrations");
+    let address = plant.address();
+    let login = ["login", &address, "--email", "ana@example.com"];
+    let more = ["--key", &plant.key, "--password-stdin", "--no-keychain"];
+    ana.run_with(&[&login[..], &more[..]].concat(), PASSWORD)
+        .says("Logged in");
+    let tree = "hall:\n  flow: {type: float}\n  oven:\n    heat: {type: float}\n";
+    ana.run_with(&["namespace", "apply", "-"], tree)
+        .says("Created");
+
+    ana.run(&["integrations", "plugins"]).says("totalizer");
+    ana.run(&["integrations", "plugins", "totalizer"])
+        .says("second, minute, hour, day");
+    let apply = ["integrations", "apply", "-"];
+    let applied = ana.run_with(&apply, HALL);
+    applied.says("The profile Percent is created.");
+    applied.says("Water is created.");
+    let token = applied.out.split("not shown again: ").nth(1);
+    let token = token
+        .unwrap_or_else(|| panic!("{applied:?}"))
+        .lines()
+        .next()
+        .expect("a token");
+    assert!(token.starts_with("cky_"), "{applied:?}");
+    ana.run_with(&apply, HALL)
+        .gives("The profile Percent is already so.\nOven is already so.\nWater is already so.");
+    let exported = ana.run(&["integrations", "export"]);
+    exported.says("access: read-write");
+    ana.run_with(&apply, &exported.out)
+        .gives("The profile Percent is already so.\nOven is already so.\nWater is already so.");
+    let wrong = HALL
+        .replace("Percent", "Other")
+        .replace("is: total", "is: rate");
+    let wrong = ana.run_with(&apply, &wrong);
+    assert_eq!(wrong.code, Some(1), "{wrong:?}");
+    let why = "/hall/total: columns.is: another point is a rate";
+    assert!(wrong.err.contains(why), "{wrong:?}");
+    ana.run(&["profiles", "remove", "Other", "--yes"])
+        .gives("The profile Other is removed.");
+    let changed = HALL.replace("per: minute", "per: hour");
+    ana.run_with(&apply, &changed).says("Water is changed.");
+
+    ana.run(&["integrations", "list"]).says("totalizer");
+    let water = ana.run(&["integrations", "show", "Water"]);
+    water.says("per hour");
+    water.says("/hall/total  output");
+    ana.run(&["integrations", "show", "Oven"])
+        .says("/hall/oven/*  read and write");
+    ana.run(&["integrations", "reset-memory", "Water", "-y"])
+        .gives("Water starts again.");
+    ana.run(&["integrations", "reset-memory", "Oven", "-y"])
+        .fails("");
+
+    ana.run(&["integrations", "create-token", "Oven"])
+        .fails("add --yes");
+    let another = ana.run(&["integrations", "create-token", "Oven", "--yes"]);
+    assert!(another.out.starts_with("cky_"), "{another:?}");
+    assert_ne!(another.out.trim(), token);
+    ana.run(&["integrations", "revoke-token", "Oven", "--yes"])
+        .gives("The token of Oven is revoked.");
+    ana.run(&["integrations", "show", "Oven"])
+        .says("Token   none");
+    ana.run(&["integrations", "disable", "Oven"])
+        .gives("It is disabled.");
+    ana.run(&["integrations", "list"]).says("disabled");
+    ana.run_with(&apply, &changed).says("Oven is already so.");
+    ana.run(&["integrations", "enable", "Oven"])
+        .gives("It is enabled.");
+    ana.run(&["integrations", "rename", "Oven", "Furnace"])
+        .gives("Renamed.");
+    ana.run(&["integrations", "remove", "Furnace", "--yes"])
+        .gives("The integration Furnace is removed.");
+    ana.run(&["integrations", "show", "Furnace"])
+        .fails("there is no integration Furnace");
 }

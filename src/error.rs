@@ -17,6 +17,8 @@ pub(crate) enum Failure {
     Io(#[from] io::Error),
     #[error("the JSON cannot be written: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("the YAML cannot be written: {0}")]
+    Yaml(#[from] serde_saphyr::ser::Error),
     /// It is about something that the command itself knows.
     #[error("{0}")]
     Other(String),
@@ -32,7 +34,7 @@ impl Failure {
         match self {
             Self::Io(error) => error.kind() == io::ErrorKind::BrokenPipe,
             Self::Json(error) => error.io_error_kind() == Some(io::ErrorKind::BrokenPipe),
-            Self::Sdk(_) | Self::Other(_) => false,
+            Self::Sdk(_) | Self::Yaml(_) | Self::Other(_) => false,
         }
     }
 
