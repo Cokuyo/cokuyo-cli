@@ -1,10 +1,11 @@
 //! `gateways`: the small computers that run integrations at a plant.
 
-use clap::Subcommand;
+use clap::{Args, Subcommand, ValueEnum};
 use cokuyo::Client;
 use cokuyo::api::{
-    CreateGatewayCodeRequest, CreateGatewayRequest, DeleteGatewayRequest, Gateway, GatewayCode,
-    ListGatewaysRequest, ListGatewaysResponse, UpdateGatewayRequest,
+    BufferDrop, BufferSettings, CreateGatewayCodeRequest, CreateGatewayRequest,
+    DeleteGatewayRequest, Gateway, GatewayCode, ListGatewaysRequest, ListGatewaysResponse,
+    UpdateGatewayRequest,
 };
 
 use crate::ask;
@@ -31,6 +32,8 @@ pub(crate) enum Command {
         /// The folder where its integrations may write, such as /north. It must exist.
         #[arg(long, value_name = "PATH")]
         folder: String,
+        #[command(flatten)]
+        buffer: Buffer,
     },
     /// Get another code, such as to replace a broken computer or when the one that `add`
     /// gave is no longer good. The computer that the gateway has now works until another
@@ -39,16 +42,18 @@ pub(crate) enum Command {
         /// Its name or its id.
         gateway: String,
     },
-    /// Change the name or the folder of a gateway.
+    /// Change the name, the folder or the buffer of a gateway.
     Edit {
         /// Its name or its id.
         gateway: String,
         /// Its new name.
-        #[arg(long, required_unless_present = "folder")]
+        #[arg(long, required_unless_present_any = ["folder", "buffer_size", "when_full"])]
         name: Option<String>,
         /// The folder where its integrations may write.
         #[arg(long, value_name = "PATH")]
         folder: Option<String>,
+        #[command(flatten)]
+        buffer: Buffer,
     },
     /// Remove a gateway that has no integrations. Its computer is disconnected at once.
     Remove {
@@ -58,6 +63,69 @@ pub(crate) enum Command {
         #[arg(short, long)]
         yes: bool,
     },
+}
+
+/// How a gateway keeps the values that it cannot send, while it has no connection.
+#[derive(Debug, Args)]
+pub(crate) struct Buffer {
+    /// The most that the values which wait for the server take on its disk, such as 500MB
+    /// or 2GB. It is 1GB unless it is set.
+    #[arg(long, value_name = "SIZE", value_parser = size)]
+    buffer_size: Option<u64>,
+    /// What it throws away when that is full.
+    #[arg(long, value_name = "WHAT")]
+    when_full: Option<WhenFull>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum WhenFull {
+    /// The oldest values, as many as it needs.
+    DropOldest,
+    /// All of them, except the last one of each variable.
+    DropAll,
+}
+
+impl Buffer {
+    fn settings(&self) -> Option<BufferSettings> {
+        (self.buffer_size.is_some() || self.when_full.is_some()).then(|| {
+            let drop = match self.when_full {
+                None => BufferDrop::Unspecified,
+                Some(WhenFull::DropOldest) => BufferDrop::Oldest,
+                Some(WhenFull::DropAll) => BufferDrop::All,
+            };
+            BufferSettings {
+                max_bytes: self.buffer_size.unwrap_or_default(),
+                drop: drop.into(),
+            }
+        })
+    }
+}
+
+/// The units of a size, from the largest.
+const UNITS: [(&str, u64); 3] = [
+    ("TB", 1_000_000_000_000),
+    ("GB", 1_000_000_000),
+    ("MB", 1_000_000),
+];
+
+fn size(text: &str) -> std::result::Result<u64, String> {
+    let upper = text.to_ascii_uppercase();
+    let sized = UNITS.iter().find_map(|(unit, bytes)| {
+        let number: u64 = upper.strip_suffix(unit)?.trim_end().parse().ok()?;
+        number.checked_mul(*bytes).filter(|bytes| *bytes > 0)
+    });
+    sized.ok_or_else(|| "write a whole number with its unit, such as 500MB or 2GB".to_owned())
+}
+
+/// A number of bytes, for people.
+fn bytes(bytes: u64) -> String {
+    let fits = UNITS.iter().find(|(_, unit)| bytes >= *unit);
+    let (name, unit) = fits.copied().unwrap_or(("MB", 1_000_000));
+    let tenths = bytes / (unit / 10);
+    match (tenths / 10, tenths % 10) {
+        (whole, 0) => format!("{whole} {name}"),
+        (whole, tenth) => format!("{whole}.{tenth} {name}"),
+    }
 }
 
 pub(crate) async fn run(
@@ -72,10 +140,15 @@ pub(crate) async fn run(
             let gateway = find(client, &gateway).await?;
             output.show(&gateway, || described(&gateway))
         }
-        Command::Add { name, folder } => {
+        Command::Add {
+            name,
+            folder,
+            buffer,
+        } => {
             let request = CreateGatewayRequest {
                 name: name.clone(),
                 folder_path: folder,
+                buffer: buffer.settings(),
             };
             let answer = client.api().create_gateway(request).await?;
             output.show(&answer, || match &answer.code {
@@ -99,6 +172,7 @@ pub(crate) async fn run(
             gateway,
             name,
             folder,
+            buffer,
         } => {
             let found = find(client, &gateway).await?;
             let request = UpdateGatewayRequest {
@@ -106,6 +180,7 @@ pub(crate) async fn run(
                 revision: Some(found.revision),
                 name,
                 folder_path: folder,
+                buffer: buffer.settings(),
             };
             let answer = client.api().update_gateway(request).await?;
             output.show(&answer, || "It is changed.".to_owned())
@@ -204,7 +279,31 @@ fn version(gateway: &Gateway) -> String {
     }
 }
 
+/// How its buffer has to be, and what it has.
+fn buffer(gateway: &Gateway) -> (String, String) {
+    let settings = gateway.buffer.map(|settings| {
+        let most = bytes(settings.max_bytes);
+        let drops = match settings.drop() {
+            BufferDrop::All => "it drops all but the last values",
+            _ => "it drops the oldest values",
+        };
+        format!("up to {most}; when it is full, {drops}")
+    });
+    let status = gateway.status.as_ref().and_then(|status| status.buffer);
+    let has = status.map(|status| match status.oldest_us {
+        Some(oldest) if status.readings > 0 => format!(
+            "{} values since {}, {}",
+            status.readings,
+            time(oldest),
+            bytes(status.bytes)
+        ),
+        _ => "nothing".to_owned(),
+    });
+    (settings.unwrap_or_default(), has.unwrap_or_default())
+}
+
 fn described(gateway: &Gateway) -> String {
+    let (buffer, waits) = buffer(gateway);
     let when = |time_us: Option<i64>| time_us.map(time).unwrap_or_default();
     let about = properties([
         ("Name", gateway.name.clone()),
@@ -213,6 +312,8 @@ fn described(gateway: &Gateway) -> String {
         ("Integrations", gateway.integration_count.to_string()),
         ("State", state(gateway)),
         ("Version", version(gateway)),
+        ("Buffer", buffer),
+        ("Waits in it", waits),
         ("Joined", when(gateway.joined_us)),
         ("Code good until", when(gateway.code_expires_us)),
     ]);
@@ -225,4 +326,24 @@ fn described(gateway: &Gateway) -> String {
         [plugin.id, unavailable.unwrap_or_default()]
     });
     format!("{about}\n\n{}", table(["PLUGIN", ""], rows, ""))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bytes, size};
+
+    #[test]
+    fn a_size_has_a_unit() {
+        assert_eq!(size("500MB"), Ok(500_000_000));
+        assert_eq!(size("2 gb"), Ok(2_000_000_000));
+        for wrong in ["500", "0GB", "1.5GB", "GB", "-1MB", "99999999999TB"] {
+            assert!(size(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_size_is_shown_short() {
+        let shown = [0, 340_000, 1_000_000_000, 12_360_000].map(bytes);
+        assert_eq!(shown, ["0 MB", "0.3 MB", "1 GB", "12.3 MB"]);
+    }
 }

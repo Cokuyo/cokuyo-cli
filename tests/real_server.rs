@@ -508,6 +508,10 @@ integrations:
     ana.run(&["integrations", "remove", "Pump", "--yes"])
         .gives("The integration Pump is removed.");
 
+    let edit = ["gateways", "edit", "north", "--buffer-size", "500MB"];
+    ana.run(&edit).says("It is changed.");
+    let shown = ana.run(&["gateways", "show", "north"]);
+    shown.says("up to 500 MB; when it is full, it drops the oldest values");
     let edit = ["gateways", "edit", "north", "--name", "south"];
     ana.run(&[&edit[..], &["--folder", "/south"]].concat())
         .gives("It is changed.");

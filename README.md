@@ -184,6 +184,16 @@ Without `runs_on`, an integration stays where it is, and a new one runs in the s
 `runs_on: server` takes it back there. While the gateway is not connected it cannot be moved,
 since it may still be at work.
 
+Without a connection, the gateway goes on with its integrations and keeps on its disk what
+they read. Everything reaches the history once the connection is back. `gateways edit` says how
+much it may keep and what goes when that is full:
+
+```sh
+cokuyo gateways edit north --buffer-size 5GB --when-full drop-oldest
+```
+
+`gateways show` says how much is waiting.
+
 When a computer breaks, `cokuyo gateways new-code north` lets another one take its place.
 
 ## Logging in
