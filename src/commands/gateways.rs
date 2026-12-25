@@ -1,5 +1,9 @@
 //! `gateways`: the small computers that run integrations at a plant.
 
+mod update;
+
+use std::path::PathBuf;
+
 use clap::{Args, Subcommand, ValueEnum};
 use cokuyo::Client;
 use cokuyo::api::{
@@ -34,6 +38,10 @@ pub(crate) enum Command {
         folder: String,
         #[command(flatten)]
         buffer: Buffer,
+        /// Whether the server may give it another version of Cokuyo. It is off unless it is
+        /// set.
+        #[arg(long, value_name = "WHICH")]
+        remote_updates: Option<Switch>,
     },
     /// Get another code, such as to replace a broken computer or when the one that `add`
     /// gave is no longer good. The computer that the gateway has now works until another
@@ -42,18 +50,42 @@ pub(crate) enum Command {
         /// Its name or its id.
         gateway: String,
     },
-    /// Change the name, the folder or the buffer of a gateway.
+    /// Change the name, the folder, the buffer or the updates of a gateway.
     Edit {
         /// Its name or its id.
         gateway: String,
         /// Its new name.
-        #[arg(long, required_unless_present_any = ["folder", "buffer_size", "when_full"])]
+        #[arg(
+            long,
+            required_unless_present_any = ["folder", "buffer_size", "when_full", "remote_updates"]
+        )]
         name: Option<String>,
         /// The folder where its integrations may write.
         #[arg(long, value_name = "PATH")]
         folder: Option<String>,
         #[command(flatten)]
         buffer: Buffer,
+        /// Whether the server may give it another version of Cokuyo.
+        #[arg(long, value_name = "WHICH")]
+        remote_updates: Option<Switch>,
+    },
+    /// Take a gateway to the version of its server, without going to its computer.
+    ///
+    /// It has to allow it, with `gateways edit --remote-updates on`. If the new version does
+    /// not start, or does not stay connected, the gateway goes back to the one that it had.
+    ///
+    /// Its integrations start again, so the outputs of its devices go to their safe value and
+    /// wait there for the next write.
+    Update {
+        /// Its name or its id.
+        gateway: String,
+        /// The file of the release for the computer of the gateway. The server keeps it, so
+        /// it is given once for all the gateways with the same kind of computer.
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// Do not wait to see whether the new version works.
+        #[arg(long)]
+        no_wait: bool,
     },
     /// Remove a gateway that has no integrations. Its computer is disconnected at once.
     Remove {
@@ -83,6 +115,12 @@ enum WhenFull {
     DropOldest,
     /// All of them, except the last one of each variable.
     DropAll,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum Switch {
+    On,
+    Off,
 }
 
 impl Buffer {
@@ -144,11 +182,13 @@ pub(crate) async fn run(
             name,
             folder,
             buffer,
+            remote_updates,
         } => {
             let request = CreateGatewayRequest {
                 name: name.clone(),
                 folder_path: folder,
                 buffer: buffer.settings(),
+                remote_updates: remote_updates.map(|given| given == Switch::On),
             };
             let answer = client.api().create_gateway(request).await?;
             output.show(&answer, || match &answer.code {
@@ -173,6 +213,7 @@ pub(crate) async fn run(
             name,
             folder,
             buffer,
+            remote_updates,
         } => {
             let found = find(client, &gateway).await?;
             let request = UpdateGatewayRequest {
@@ -181,9 +222,18 @@ pub(crate) async fn run(
                 name,
                 folder_path: folder,
                 buffer: buffer.settings(),
+                remote_updates: remote_updates.map(|given| given == Switch::On),
             };
             let answer = client.api().update_gateway(request).await?;
             output.show(&answer, || "It is changed.".to_owned())
+        }
+        Command::Update {
+            gateway,
+            file,
+            no_wait,
+        } => {
+            let gateway = find(client, &gateway).await?;
+            update::run(client, output, gateway, file.as_deref(), !no_wait).await
         }
         Command::Remove { gateway, yes } => {
             let found = find(client, &gateway).await?;
@@ -312,6 +362,8 @@ fn described(gateway: &Gateway) -> String {
         ("Integrations", gateway.integration_count.to_string()),
         ("State", state(gateway)),
         ("Version", version(gateway)),
+        ("Update", update::last(gateway)),
+        ("Can be updated", update::allowed(gateway)),
         ("Buffer", buffer),
         ("Waits in it", waits),
         ("Joined", when(gateway.joined_us)),

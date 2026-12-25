@@ -44,7 +44,7 @@ cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
 | `audit` | Only who did what: writes, changes of the configuration and logins. `audit verify` checks that nobody changed it. |
 | `namespace` | `show` the tree, `rename`, `move` and `remove` folders and variables, `apply` a YAML file and `export` it. |
 | `integrations` | `list` and `show` them, `apply` a YAML file and `export` it, `enable`, `disable`, `rename` and `remove` them, see the `plugins`, and give the token of an External driver. |
-| `gateways` | The plant gateways: `add` one and get the command for its computer, `list` and `show` them, get a `new-code` to replace the computer, `edit` and `remove` them. |
+| `gateways` | The plant gateways: `add` one and get the command for its computer, `list` and `show` them, get a `new-code` to replace the computer, `update` them to the version of the server, `edit` and `remove` them. |
 | `profiles` | `list` and `remove` the conversion profiles. |
 | `tenant settings` | Show the settings, `set` them and `reset` them. |
 | `users`, `roles`, `service-accounts`, `tokens` | Who may log in, and what they may do. |
@@ -193,6 +193,22 @@ cokuyo gateways edit north --buffer-size 5GB --when-full drop-oldest
 ```
 
 `gateways show` says how much is waiting.
+
+`gateways list` says which gateways have an older version than the server. One can always be
+updated at its computer, as any program there. The server can do it too, if the gateway allows
+it:
+
+```sh
+cokuyo gateways edit north --remote-updates on
+cokuyo gateways update north --file cokuyo-1.4.0-linux-arm64.release
+```
+
+The file is the release for the computer of the gateway, of the version of the server and signed
+by Cokuyo. The server keeps it, so the next gateway with the same kind of computer needs no
+`--file`. If the new version does not start, or does not stay connected, the gateway goes back
+by itself to the one that it had, and the command says why. Its integrations start again, so
+the outputs of its devices go to their safe value and wait there for the next write: choose the
+moment.
 
 When a computer breaks, `cokuyo gateways new-code north` lets another one take its place.
 

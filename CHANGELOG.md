@@ -7,6 +7,8 @@
   to replace it.
 - `--buffer-size` and `--when-full` of `gateways add` and `edit`: how much a gateway keeps on
   disk while it has no connection, and what it throws away when that is full.
+- `gateways update`: takes a gateway to the version of its server from anywhere, if it allows it
+  with `--remote-updates` of `gateways add` and `edit`.
 - `runs_on` in the file of `integrations apply`, with the gateway where an integration runs.
 
 ## 0.4.0

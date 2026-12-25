@@ -746,3 +746,107 @@ integrations:
     let asked = server.asked::<api::CreateIntegrationRequest>(CREATE);
     assert_eq!(asked.len(), 2, "nothing else was asked");
 }
+
+/// The simulated gateway gets a third of the file each time that it is looked at, and the
+/// version of the second update does not work.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_is_updated_with_a_file() {
+    use api::GatewayUpdateState::{Done, Failed, Receiving, Starting};
+
+    const PARTS: &str = "POST /api/v1/releases/linux-arm64/parts";
+    const START: &str = "POST /api/v1/gateways/4/update";
+    let release: Vec<u8> = (0..=u8::MAX).cycle().take(2_500_000).collect();
+    let has_file = Arc::new(Mutex::new(false));
+    let looks = Arc::new(Mutex::new(0));
+    let size = release.len() as u64;
+    let gateway = move |looks: usize| {
+        let states = [Receiving, Receiving, Starting, Done, Receiving, Failed];
+        let state = states[looks.min(states.len() - 1)];
+        let update = api::GatewayUpdate {
+            version: "1.2.3".to_owned(),
+            state: state.into(),
+            received: size / 3 * looks as u64,
+            size,
+            error: if state == Failed { "no light" } else { "" }.to_owned(),
+        };
+        api::Gateway {
+            id: 4,
+            name: "north".to_owned(),
+            remote_updates: true,
+            status: Some(api::GatewayStatus {
+                update: Some(update),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    };
+    let server = Server::start(move |what, _| {
+        let release = |received| {
+            Some(api::Release {
+                computer: "linux-arm64".to_owned(),
+                version: "1.2.3".to_owned(),
+                size,
+                received,
+            })
+        };
+        let look = || {
+            let mut looks = looks.lock().expect("whole");
+            *looks += 1;
+            Some(gateway(*looks - 1))
+        };
+        match what {
+            "GET /api/v1/gateways" => {
+                let gateways = vec![gateway(0)];
+                let answer = api::ListGatewaysResponse {
+                    gateways,
+                    ..Default::default()
+                };
+                Ok(answer.encode_to_vec())
+            }
+            "POST /api/v1/releases" => {
+                let had = std::mem::replace(&mut *has_file.lock().expect("whole"), true);
+                let release = release(if had { size } else { 0 });
+                Ok(api::CreateReleaseResponse { release }.encode_to_vec())
+            }
+            PARTS => Ok(api::AddReleasePartResponse::default().encode_to_vec()),
+            START => {
+                let gateway = look();
+                Ok(api::StartGatewayUpdateResponse { gateway }.encode_to_vec())
+            }
+            "GET /api/v1/gateways/4" => {
+                let gateway = look();
+                Ok(api::GetGatewayResponse { gateway }.encode_to_vec())
+            }
+            _ => not_asked(what),
+        }
+    })
+    .await;
+    let person = server.log_in("updates");
+    let file = person.folder.join("cokuyo.release");
+    std::fs::write(&file, &release).expect("written");
+    let update = ["gateways", "update", "north", "--file"];
+    let update = [&update[..], &[file.to_str().expect("text")]].concat();
+
+    let said = person.run(&update);
+    said.gives("north works with the version 1.2.3.");
+    said.says("The server takes the file of the version 1.2.3 for linux-arm64, 2.5 MB.");
+    said.says("north has 30 % of it.");
+    said.says("It starts the new version");
+    let begun = server.asked::<api::CreateReleaseRequest>("POST /api/v1/releases");
+    assert_eq!(begun[0].size, size);
+    assert!(begun[0].end == release[release.len() - 4096..]);
+    let parts = server.asked::<api::AddReleasePartRequest>(PARTS);
+    let offsets: Vec<_> = parts.iter().map(|part| part.offset).collect();
+    assert_eq!(offsets, [0, 1_000_000, 2_000_000]);
+    let given: Vec<u8> = parts.into_iter().flat_map(|part| part.data).collect();
+    assert!(given == release);
+
+    // The server has the file already.
+    person
+        .run(&update)
+        .fails("north goes on with the version that it had: no light");
+    assert_eq!(server.asked::<api::AddReleasePartRequest>(PARTS).len(), 3);
+    person
+        .run(&["gateways", "update", "north", "--no-wait"])
+        .says("north is being updated.");
+}

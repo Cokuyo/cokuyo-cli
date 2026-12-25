@@ -512,6 +512,17 @@ integrations:
     ana.run(&edit).says("It is changed.");
     let shown = ana.run(&["gateways", "show", "north"]);
     shown.says("up to 500 MB; when it is full, it drops the oldest values");
+    shown.says("only at its computer");
+    let update = ["gateways", "update", "north"];
+    ana.run(&update).fails("--remote-updates on");
+    ana.run(&["gateways", "edit", "north", "--remote-updates", "on"])
+        .gives("It is changed.");
+    ana.run(&["gateways", "show", "north"])
+        .says("from the server");
+    ana.run(&update).fails("it is not older than the server");
+    let wrong = [&update[..], &["--file", env!("CARGO_MANIFEST_PATH")]].concat();
+    ana.run(&wrong)
+        .fails("it is not a file of a release of Cokuyo");
     let edit = ["gateways", "edit", "north", "--name", "south"];
     ana.run(&[&edit[..], &["--folder", "/south"]].concat())
         .gives("It is changed.");
