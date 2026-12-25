@@ -2,9 +2,12 @@
 
 mod accounts;
 mod context;
+mod definitions;
 mod history;
+mod integrations;
 mod login;
 mod namespace;
+mod profiles;
 mod roles;
 mod service_accounts;
 mod tenant;
@@ -64,6 +67,13 @@ enum Command {
     /// Show and change the tree of folders and variables.
     #[command(subcommand)]
     Namespace(namespace::Command),
+    /// What connects variables to devices and other systems, or computes them.
+    #[command(subcommand)]
+    Integrations(integrations::Command),
+    /// How the raw values of devices become those of variables. `integrations apply`
+    /// creates them.
+    #[command(subcommand)]
+    Profiles(profiles::Command),
     /// The settings of the whole tenant.
     #[command(subcommand)]
     Tenant(tenant::Command),
@@ -108,6 +118,8 @@ async fn ask(command: Command, who: &Who, client: &Client, output: &Output) -> R
         Command::Values(command) => values::run(command, client, output).await,
         Command::History(command) => history::run(command, client, output).await,
         Command::Namespace(command) => namespace::run(command, client, output).await,
+        Command::Integrations(command) => integrations::run(command, client, output).await,
+        Command::Profiles(command) => profiles::run(command, client, output).await,
         Command::Tenant(command) => tenant::run(command, client, output).await,
         Command::Users(command) => users::run(command, client, output).await,
         Command::Roles(command) => roles::run(command, client, output).await,

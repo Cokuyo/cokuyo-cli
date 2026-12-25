@@ -8,6 +8,7 @@ MIT license.
 ```
 src/main.rs        the exit code, and Ctrl+C
 src/commands/      one module for each group of commands; mod.rs lists them
+                   definitions.rs is the YAML file of integrations and profiles
 src/connect.rs     who asks: the person of a context, or a program with its token
 src/contexts.rs    the file with the contexts
 src/sessions.rs    the keychain, or a file, where the session of each one is
