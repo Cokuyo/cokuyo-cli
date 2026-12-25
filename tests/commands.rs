@@ -119,7 +119,7 @@ fn session(refresh: &str, lasts: Duration) -> Vec<u8> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let end = now.expect("after 1970") + lasts;
     let session = Session {
-        access_token: "access".to_owned(),
+        access_token: format!("access of {refresh}"),
         expires_us: i64::try_from(end.as_micros()).expect("not so late"),
         refresh_token: refresh.to_owned(),
     };
