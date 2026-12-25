@@ -89,7 +89,7 @@ pub(crate) async fn run(command: Command, client: &Client, output: &Output) -> R
     clippy::unnecessary_wraps,
     reason = "clap takes a function that may fail"
 )]
-fn read_variable(text: &str) -> std::result::Result<VariableRef, String> {
+pub(super) fn read_variable(text: &str) -> std::result::Result<VariableRef, String> {
     Ok(match text.parse::<u64>() {
         Ok(id) => VariableRef::Id(id),
         Err(_) => VariableRef::from(text),
@@ -356,7 +356,7 @@ fn columns(value: Option<&Value>) -> [String; 3] {
     [value.data.to_string(), quality, time(micros(value.time))]
 }
 
-fn with_reason(quality: &str, reason: Option<cokuyo::Reason>) -> String {
+pub(super) fn with_reason(quality: &str, reason: Option<cokuyo::Reason>) -> String {
     match reason {
         Some(reason) => format!("{quality}: {}", name_of(reason.as_str_name(), "REASON_")),
         None => quality.to_owned(),

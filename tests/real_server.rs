@@ -196,6 +196,26 @@ north:
     let data = |position: usize| &read["variables"][position]["current"]["value"]["data"];
     assert_eq!(data(0)["floatValue"], 1200.0);
     assert_eq!(data(1)["intValue"], "-5");
+
+    // The history follows a little later.
+    let since = Instant::now();
+    let today = ["history", SPEED, "--from", "2020-01-01"];
+    while !ana.run(&today).out.contains("  1200  ") {
+        assert!(since.elapsed() < PATIENCE, "it is not in the history");
+        sleep(Duration::from_millis(100));
+    }
+    ana.run(&[&today[..], &["--every", "1y"]].concat())
+        .says("AVERAGE");
+    ana.run(&[&today[..], &["--format", "csv"]].concat())
+        .says(",1200");
+    let file = ana.folder.join("speed.parquet");
+    let name = file.to_str().expect("text");
+    ana.run(&[&today[..], &["--file", name]].concat())
+        .says("Written to");
+    let saved = std::fs::read(&file).expect("read");
+    assert!(saved.starts_with(b"PAR1") && saved.ends_with(b"PAR1"));
+    ana.run(&["history", "status"]).says("Every value since");
+
     ana.run(&["values", "write", SPEED, "9000"])
         .fails("outside the limits");
     ana.run(&["values", "write", "/north/mode", "fast"])

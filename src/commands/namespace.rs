@@ -18,7 +18,7 @@ use cokuyo::{Client, Error, ErrorCode, Target};
 
 use crate::ask;
 use crate::error::{Failure, Result};
-use crate::output::{Output, name_of, note, properties, table};
+use crate::output::{Output, data_text, name_of, note, properties, table};
 
 const ROOT: &str = "/";
 
@@ -363,17 +363,6 @@ fn alarm(alarm: &Alarm) -> String {
     let priority = AlarmPriority::try_from(definition.priority).unwrap_or_default();
     let priority = name_of(priority.as_str_name(), "ALARM_PRIORITY_");
     format!("{condition} ({priority} priority)")
-}
-
-fn data_text(data: api::Data) -> String {
-    use api::data::Data;
-    match data.data {
-        Some(Data::IntValue(value)) => value.to_string(),
-        Some(Data::FloatValue(value)) => value.to_string(),
-        Some(Data::BoolValue(value)) => value.to_string(),
-        Some(Data::TextValue(value)) => value,
-        _ => "?".to_owned(),
-    }
 }
 
 async fn apply(file: &Path, folder: String, client: &Client, output: &Output) -> Result<()> {

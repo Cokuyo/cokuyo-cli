@@ -41,6 +41,9 @@ struct Refresh {
     refresh_token: String,
 }
 
+/// The answer that the simulated server sends as a file.
+const FILE: &[u8] = b"time,id\n1,7\n";
+
 /// What was asked, as `POST /api/v1/users`, with its body.
 type Asked = (String, Bytes);
 type Answer = Result<Vec<u8>, (StatusCode, api::Error)>;
@@ -78,7 +81,12 @@ impl Server {
                 Ok(body) => (StatusCode::OK, body),
                 Err((status, error)) => (status, error.encode_to_vec()),
             };
-            (status, [(CONTENT_TYPE, "application/x-protobuf")], body)
+            let kind = if body == FILE {
+                "text/csv"
+            } else {
+                "application/x-protobuf"
+            };
+            (status, [(CONTENT_TYPE, kind)], body)
         });
         tokio::spawn(async move { axum::serve(listener, app).await });
         Self {
@@ -409,4 +417,129 @@ async fn what_the_server_refuses_is_said() {
     }
     let usage = person.run(&["values", "write", "/north/speed"]);
     assert_eq!(usage.code, Some(2), "{usage:?}");
+}
+
+fn float(value: f64) -> api::Data {
+    api::Data {
+        data: Some(api::data::Data::FloatValue(value)),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_history_is_shown_in_the_time_of_the_plant() {
+    let server = Server::start(|what, _| {
+        let (_, query) = what
+            .split_once("/api/v1/history?")
+            .expect("only the history");
+        let mut series = api::HistorySeries {
+            variable: 7,
+            path: "/north/speed".to_owned(),
+            ..Default::default()
+        };
+        if query.contains("HISTORY_READ_MODE_INTERVALS") {
+            assert!(query.contains("interval=1d"), "{query}");
+            series.intervals.push(api::HistoryInterval {
+                start_us: 1_797_570_000_000_000,
+                changes: 4,
+                average: Some(2.0 / 3.0),
+                max: Some(float(2.0)),
+                last: Some(float(1.0)),
+                last_quality: api::Quality::Bad.into(),
+                last_reason: api::Reason::Stale.into(),
+                ..Default::default()
+            });
+        } else {
+            series.before = Some(api::Value {
+                data: Some(float(0.5)),
+                source_time_us: 1_797_570_000_000_000,
+                quality: api::Quality::Good.into(),
+                ..Default::default()
+            });
+        }
+        let answer = api::ReadHistoryResponse {
+            series: vec![series],
+            gaps: vec![api::HistoryGap::default()],
+            time_zone: "America/Bogota".to_owned(),
+            ..Default::default()
+        };
+        Ok(answer.encode_to_vec())
+    })
+    .await;
+    let person = server.log_in("history");
+    let ask = ["history", "/north/speed", "--from", "2026-12-18"];
+    let said = person.run(&ask);
+    said.gives(
+        "/north/speed\nTIME                     VALUE  QUALITY\n\
+         2026-12-18 00:00:00.000  0.5    good",
+    );
+    said.says("The times are of America/Bogota.");
+    said.says("could not keep the history from");
+    person.run(&[&ask[..], &["--every", "1d"]].concat()).gives(
+        "/north/speed\n\
+         FROM                     AVERAGE  MIN  MAX  LAST  CHANGES  QUALITY\n\
+         2026-12-18 00:00:00.000  0.667         2    1     4        bad: stale",
+    );
+    let json = person.run(&[&ask[..], &["-o", "json"]].concat());
+    json.says("\"timeZone\": \"America/Bogota\"");
+    assert!(!json.err.contains("The times"), "{json:?}");
+    assert_eq!(person.run(&["history"]).code, Some(2));
+    assert_eq!(person.run(&["history", "/north/speed"]).code, Some(2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_has_its_name_only_when_it_is_whole() {
+    let server = Server::start(|what, _| {
+        let (_, query) = what
+            .split_once("/api/v1/history/export?")
+            .expect("only a download");
+        if query.contains("%2Fnone") {
+            return refuse(StatusCode::NOT_FOUND, api::ErrorCode::NotFound, "no such");
+        }
+        Ok(FILE.to_vec())
+    })
+    .await;
+    let person = server.log_in("download");
+    let ask = ["history", "/north/speed", "--from", "2026-12-18"];
+    let text = str::from_utf8(FILE).expect("text");
+    person
+        .run(&[&ask[..], &["--format", "csv"]].concat())
+        .gives(text);
+    let file = person.folder.join("december.parquet");
+    let name = file.to_str().expect("text");
+    let said = person.run(&[&ask[..], &["--file", name]].concat());
+    said.gives("");
+    said.says("Written to");
+    assert_eq!(std::fs::read(&file).expect("read"), FILE);
+    let asked = server.asked.lock().expect("whole");
+    let (last, _) = asked.last().expect("asked");
+    assert!(last.contains("HISTORY_FORMAT_PARQUET"), "{last}");
+    drop(asked);
+
+    std::fs::remove_file(&file).expect("removed");
+    let none = ["history", "/none", "--from", "2026-12-18", "--file", name];
+    person.run(&none).fails("no such");
+    let left = std::fs::read_dir(&person.folder).expect("a folder");
+    let left = left.map(|file| file.expect("read").file_name());
+    assert!(!left.into_iter().any(|name| {
+        let name = name.to_string_lossy().into_owned();
+        name.starts_with("december")
+    }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_state_of_the_history_is_shown() {
+    let server = Server::start(|what, _| {
+        assert_eq!(what, "GET /api/v1/history/status");
+        let status = api::GetHistoryStatusResponse {
+            batches_behind: 3,
+            bytes: 1_250_000,
+            ..Default::default()
+        };
+        Ok(status.encode_to_vec())
+    })
+    .await;
+    let person = server.log_in("status");
+    person
+        .run(&["history", "status"])
+        .gives("Batches behind  3\nSize            1.2 MB");
 }
