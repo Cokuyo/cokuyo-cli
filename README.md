@@ -44,6 +44,7 @@ cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
 | `audit` | Only who did what: writes, changes of the configuration and logins. `audit verify` checks that nobody changed it. |
 | `namespace` | `show` the tree, `rename`, `move` and `remove` folders and variables, `apply` a YAML file and `export` it. |
 | `integrations` | `list` and `show` them, `apply` a YAML file and `export` it, `enable`, `disable`, `rename` and `remove` them, see the `plugins`, and give the token of an External driver. |
+| `gateways` | The plant gateways: `add` one and get the command for its computer, `list` and `show` them, get a `new-code` to replace the computer, `update` them to the version of the server, `edit` and `remove` them. |
 | `profiles` | `list` and `remove` the conversion profiles. |
 | `tenant settings` | Show the settings, `set` them and `reset` them. |
 | `users`, `roles`, `service-accounts`, `tokens` | Who may log in, and what they may do. |
@@ -156,6 +157,60 @@ integrations:
 `cokuyo integrations plugins <id>` shows the settings and columns of a plugin. An
 `external` one is a program of your own that uses an SDK: `apply` gives its token once.
 Secrets go in `secrets`, and `export` never writes them.
+
+## At a plant that is far away
+
+A plant gateway is a small computer at the plant, such as a Raspberry Pi, that runs
+integrations there and connects out to the server.
+
+```sh
+cokuyo gateways add north --folder /north
+```
+
+It gives the command to use at that computer, with a code that works once and for an hour.
+The integrations that name the gateway in `runs_on` run there, and may only write inside its
+folder:
+
+```yaml
+integrations:
+  Pump:
+    plugin: raspberry-pi-pins
+    runs_on: north
+    points:
+      - {variable: /north/pump/start, columns: {pin: 17, mode: output}}
+```
+
+Without `runs_on`, an integration stays where it is, and a new one runs in the server.
+`runs_on: server` takes it back there. While the gateway is not connected it cannot be moved,
+since it may still be at work.
+
+Without a connection, the gateway goes on with its integrations and keeps on its disk what
+they read. Everything reaches the history once the connection is back. `gateways edit` says how
+much it may keep and what goes when that is full:
+
+```sh
+cokuyo gateways edit north --buffer-size 5GB --when-full drop-oldest
+```
+
+`gateways show` says how much is waiting.
+
+`gateways list` says which gateways have an older version than the server. One can always be
+updated at its computer, as any program there. The server can do it too, if the gateway allows
+it:
+
+```sh
+cokuyo gateways edit north --remote-updates on
+cokuyo gateways update north --file cokuyo-1.4.0-linux-arm64.release
+```
+
+The file is the release for the computer of the gateway, of the version of the server and signed
+by Cokuyo. The server keeps it, so the next gateway with the same kind of computer needs no
+`--file`. If the new version does not start, or does not stay connected, the gateway goes back
+by itself to the one that it had, and the command says why. Its integrations start again, so
+the outputs of its devices go to their safe value and wait there for the next write: choose the
+moment.
+
+When a computer breaks, `cokuyo gateways new-code north` lets another one take its place.
 
 ## Logging in
 

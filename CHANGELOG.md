@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0
+
+- `gateways`: the plant gateways, which run integrations at a plant that is far from the
+  server. `add` gives the command with which the computer joins, and `new-code` another one,
+  to replace it.
+- `--buffer-size` and `--when-full` of `gateways add` and `edit`: how much a gateway keeps on
+  disk while it has no connection, and what it throws away when that is full.
+- `gateways update`: takes a gateway to the version of its server from anywhere, if it allows it
+  with `--remote-updates` of `gateways add` and `edit`.
+- `runs_on` in the file of `integrations apply`, with the gateway where an integration runs.
+
 ## 0.4.0
 
 - `alarms`: `list` and `watch` those that need attention, `acknowledge` and `shelve` them, and

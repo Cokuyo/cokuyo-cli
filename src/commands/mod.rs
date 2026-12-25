@@ -7,6 +7,7 @@ mod context;
 mod definitions;
 mod download;
 mod events;
+mod gateways;
 mod history;
 mod integrations;
 mod login;
@@ -99,6 +100,9 @@ enum Command {
     /// What connects variables to devices and other systems, or computes them.
     #[command(subcommand)]
     Integrations(integrations::Command),
+    /// The small computers that run integrations at a plant that is far from the server.
+    #[command(subcommand)]
+    Gateways(gateways::Command),
     /// How the raw values of devices become those of variables. `integrations apply`
     /// creates them.
     #[command(subcommand)]
@@ -156,6 +160,7 @@ async fn ask(command: Command, who: &Who, client: &Client, output: &Output) -> R
         Command::Audit(command) => audit::run(command, client, output).await,
         Command::Namespace(command) => namespace::run(command, client, output).await,
         Command::Integrations(command) => integrations::run(command, client, output).await,
+        Command::Gateways(command) => gateways::run(command, who, client, output).await,
         Command::Profiles(command) => profiles::run(command, client, output).await,
         Command::Tenant(command) => tenant::run(command, client, output).await,
         Command::Users(command) => users::run(command, client, output).await,
