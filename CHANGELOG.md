@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- `events`: what happened in the plant, as a table, as JSON or as a CSV or Parquet file.
+- `audit`: the same with only who did what, and `audit verify`, which checks that nobody
+  changed it.
+
 ## 0.2.0
 
 - `integrations`: they are defined in a YAML file with `apply` and `export`, shown, started,

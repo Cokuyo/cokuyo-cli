@@ -544,6 +544,139 @@ async fn the_state_of_the_history_is_shown() {
         .gives("Batches behind  3\nSize            1.2 MB");
 }
 
+fn write_of(number: u64) -> api::Event {
+    api::Event {
+        kind: "write".to_owned(),
+        time_us: 1_797_570_000_000_000,
+        author: Some(api::EventAuthor {
+            kind: api::EventAuthorKind::User.into(),
+            name: "Ana".to_owned(),
+            ..Default::default()
+        }),
+        path: "/north/speed".to_owned(),
+        before: "20.5".to_owned(),
+        after: "21".to_owned(),
+        times: 1,
+        number,
+        ..Default::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn who_did_what_is_shown() {
+    let server = Server::start(|what, _| {
+        if what == "GET /api/v1/users" {
+            let users = vec![user(4, "Ana", Which::Custom(1))];
+            let users = api::ListUsersResponse {
+                users,
+                ..Default::default()
+            };
+            return Ok(users.encode_to_vec());
+        }
+        if what.starts_with("GET /api/v1/events/export?") {
+            return Ok(FILE.to_vec());
+        }
+        let (_, query) = what.split_once("/api/v1/events?").expect("only the events");
+        let is_second = query.contains("cursor=a");
+        let refused = api::Event {
+            kind: "login".to_owned(),
+            refused: Some(api::ErrorCode::PermissionDenied.into()),
+            times: 3,
+            path: String::new(),
+            after: String::new(),
+            before: String::new(),
+            ..write_of(1)
+        };
+        let answer = api::ReadEventsResponse {
+            events: if is_second {
+                vec![refused]
+            } else {
+                vec![write_of(2)]
+            },
+            next_cursor: if is_second { "" } else { "a" }.to_owned(),
+            time_zone: "America/Bogota".to_owned(),
+        };
+        Ok(answer.encode_to_vec())
+    })
+    .await;
+    let person = server.log_in("events");
+    let said = person.run(&[
+        "events",
+        "/north",
+        "--kind",
+        "write",
+        "--user",
+        "ana@example.com",
+    ]);
+    said.gives(
+        "TIME                     WHO  WHAT   ABOUT         DETAILS\n\
+         2026-12-18 00:00:00.000  Ana  write  /north/speed  20.5 -> 21\n\
+         2026-12-18 00:00:00.000  Ana  login                refused: permission denied, 3 times",
+    );
+    said.says("The times are of America/Bogota.");
+    let last = |of: &str| {
+        let asked = server.asked.lock().expect("whole");
+        let (last, _) = asked.last().expect("asked");
+        assert!(last.contains(of), "{last}");
+    };
+    last("account=4");
+    last("path=%2Fnorth");
+
+    person
+        .run(&["audit", "--user", "9", "--limit", "1"])
+        .says("There may be more");
+    last("account=9");
+    last(
+        "categories=EVENT_CATEGORY_ACTION&categories=EVENT_CATEGORY_CONFIGURATION&categories=EVENT_CATEGORY_ACCESS",
+    );
+    let alarms = ["events", "--category", "alarm", "--priority", "high"];
+    let text = str::from_utf8(FILE).expect("text");
+    person
+        .run(&[&alarms[..], &["--format", "csv"]].concat())
+        .gives(text);
+    last("min_priority=ALARM_PRIORITY_HIGH");
+    let json = person.run(&["events", "-o", "json"]);
+    json.says("\"timeZone\": \"America/Bogota\"");
+    assert_eq!(json.err, "");
+    assert_eq!(person.run(&["events", "--limit", "0"]).code, Some(2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_journal_that_was_changed_has_its_own_code() {
+    let server = Server::start(|what, _| {
+        let (_, query) = what
+            .split_once("/api/v1/events/verification?")
+            .expect("only the check");
+        let is_changed = query.contains("OPERATION");
+        let problem = api::EventChainProblem {
+            kind: api::EventChainProblemKind::Changed.into(),
+            first: 4,
+            last: 4,
+            message: "it was changed".to_owned(),
+        };
+        let answer = api::VerifyEventsResponse {
+            after: "0_00".to_owned(),
+            entries: 3,
+            last: "3_ab".to_owned(),
+            complete: !is_changed,
+            problem: is_changed.then_some(problem),
+            ..Default::default()
+        };
+        Ok(answer.encode_to_vec())
+    })
+    .await;
+    let person = server.log_in("verify");
+    let shown = "Entries checked  3\nLast good entry  3_ab";
+    let said = person.run(&["audit", "verify", "--since", "1_cd"]);
+    said.gives(shown);
+    said.says("Nobody changed it.");
+    said.says("no longer kept");
+    let said = person.run(&["audit", "verify", "--journal", "operation"]);
+    assert_eq!(said.code, Some(4), "{said:?}");
+    assert_eq!(said.out.trim_end(), shown);
+    assert!(said.err.contains("entry 4: it was changed"), "{said:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_defines_an_external_driver() {
     const CREATE: &str = "POST /api/v1/integrations";

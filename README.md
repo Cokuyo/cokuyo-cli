@@ -8,6 +8,7 @@ cokuyo login https://planta-norte
 cokuyo values watch /north/line1/temperature
 cokuyo values write /north/pump1/start true
 cokuyo history /north/pump1/speed --from 2026-12-01 --every 1h
+cokuyo audit /north/pump1 --from 2026-12-01
 cokuyo namespace apply line1.yaml
 cokuyo users list --output json
 ```
@@ -34,6 +35,8 @@ cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
 | `context` | The servers where you logged in. `context use <name>` goes to another. |
 | `values` | `read`, `write` and `watch` variables. |
 | `history` | Show what variables had in the past, or download it as CSV or Parquet. `history status` tells how the history is. |
+| `events` | Search what happened: alarms, the server itself, and who did what. Or download it as CSV or Parquet. |
+| `audit` | Only who did what: writes, changes of the configuration and logins. `audit verify` checks that nobody changed it. |
 | `namespace` | `show` the tree, `rename`, `move` and `remove` folders and variables, `apply` a YAML file and `export` it. |
 | `integrations` | `list` and `show` them, `apply` a YAML file and `export` it, `enable`, `disable`, `rename` and `remove` them, see the `plugins`, and give the token of an External driver. |
 | `profiles` | `list` and `remove` the conversion profiles. |
@@ -53,6 +56,23 @@ Without `--every`, it shows each value when there are few, and intervals when th
 many. A download has them all. The days are those of the plant, whose time zone is the
 setting `general.time_zone`. A file has its name only once it is whole: until then it
 ends in `.part`.
+
+## What happened
+
+```sh
+cokuyo events --category alarm --priority high --from 2026-12-01
+cokuyo events /north --kind write --user ana@planta.com
+cokuyo audit --from 2026-12-01 --file december.csv
+cokuyo audit verify
+```
+
+The newest come first, 100 unless `--limit` says another number, and each account sees only
+what it may read. The times are those of the plant.
+
+`audit verify` checks that nobody changed or took out an entry, and ends with the code 4
+when somebody did. It shows the last entry with its hash. Keep it somewhere outside the
+server and give it back the next time with `--since`: then not even whoever can write on
+the disk of the server can make up another trail.
 
 ## Integrations in a file
 
@@ -119,6 +139,7 @@ to the standard error.
 | 1 | It is not done, and the standard error says why. |
 | 2 | The command is not well written. |
 | 3 | A write had no answer, so it may be done or not. Look at the variable before writing it again. |
+| 4 | A journal of events is not whole: somebody changed it, or it is damaged. |
 
 ## License
 

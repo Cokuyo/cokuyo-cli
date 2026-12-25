@@ -1,8 +1,11 @@
 //! The commands, one module for each group.
 
 mod accounts;
+mod audit;
 mod context;
 mod definitions;
+mod download;
+mod events;
 mod history;
 mod integrations;
 mod login;
@@ -64,6 +67,12 @@ enum Command {
     Values(values::Command),
     /// Show and download what variables had in the past.
     History(history::History),
+    /// Search and download what happened in the plant: alarms, the server itself, and who
+    /// did what.
+    Events(events::Events),
+    /// Who did what: writes, changes of the configuration and logins. `audit verify`
+    /// checks that nobody changed it.
+    Audit(audit::Audit),
     /// Show and change the tree of folders and variables.
     #[command(subcommand)]
     Namespace(namespace::Command),
@@ -117,6 +126,8 @@ async fn ask(command: Command, who: &Who, client: &Client, output: &Output) -> R
         Command::Password(password) => login::password(client, password).await,
         Command::Values(command) => values::run(command, client, output).await,
         Command::History(command) => history::run(command, client, output).await,
+        Command::Events(command) => events::run(command, client, output).await,
+        Command::Audit(command) => audit::run(command, client, output).await,
         Command::Namespace(command) => namespace::run(command, client, output).await,
         Command::Integrations(command) => integrations::run(command, client, output).await,
         Command::Profiles(command) => profiles::run(command, client, output).await,
