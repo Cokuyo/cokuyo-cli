@@ -433,6 +433,143 @@ fn integrations_are_defined_in_a_file() {
         .fails("there is no integration Furnace");
 }
 
+/// The gateway joins with the very command that `add` gives.
+#[test]
+#[ignore = "it needs a server, in COKUYO_SERVER"]
+fn a_gateway_is_added_and_joins() {
+    let plant = Plant::new("gateways");
+    let ana = Person::new("ana-gateways");
+    let address = plant.address();
+    let login = ["login", &address, "--email", "ana@example.com"];
+    let more = ["--key", &plant.key, "--password-stdin", "--no-keychain"];
+    ana.run_with(&[&login[..], &more[..]].concat(), PASSWORD)
+        .says("Logged in");
+    let add = ["gateways", "add", "north", "--folder", "/north"];
+    ana.run(&add).fails("there is no such folder");
+    ana.run_with(&["namespace", "apply", "-"], "north: {}\nsouth: {}\n")
+        .says("Created");
+    let added = ana.run(&add);
+    added.says("The gateway north is added.");
+    added.says("is only good on this machine");
+    added.says(&plant.key);
+    ana.run(&["gateways", "list"]).says("no computer yet");
+
+    let pins = "\
+integrations:
+  Pump:
+    plugin: raspberry-pi-pins
+    runs_on: north
+    points:
+      - {variable: /north/pump, columns: {pin: 17, mode: output}}
+";
+    let apply = ["integrations", "apply", "-"];
+    ana.run_with(&apply, &pins.replace("runs_on: north", "runs_on: west"))
+        .fails("Pump: there is no gateway west");
+    ana.run_with(&apply, &pins.replace("/north/pump", "/south/pump"))
+        .fails("/south/pump");
+    // Until its computer is there, nobody knows that it is not a Raspberry Pi.
+    ana.run_with(&apply, pins).gives("Pump is created.");
+    ana.run_with(&apply, pins).gives("Pump is already so.");
+    ana.run_with(&apply, &pins.replace("    runs_on: north\n", ""))
+        .gives("Pump is already so.");
+    ana.run(&["integrations", "export"]).says("runs_on: north");
+    ana.run(&["integrations", "list"]).says("north");
+    ana.run(&["integrations", "show", "Pump"])
+        .says("Runs on  north");
+    ana.run(&["gateways", "remove", "north", "--yes"]).fails("");
+
+    let computer = Computer::new();
+    let join = added.out.split("cokuyo-server ").nth(1).expect("a command");
+    computer.run(
+        join,
+        "This machine is now the gateway north of Planta Norte.",
+    );
+    let since = Instant::now();
+    let mut running = computer.command();
+    let running = running
+        .arg("run")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let running = Running(running.spawn().expect("started"));
+    while !ana
+        .run(&["gateways", "list"])
+        .out
+        .contains("connected since")
+    {
+        assert!(since.elapsed() < PATIENCE, "it never connected");
+        sleep(Duration::from_millis(50));
+    }
+    ana.run(&["gateways", "show", "north"]).says("not there: ");
+    ana.run(&["integrations", "list"])
+        .says("not a Raspberry Pi");
+
+    ana.run_with(&apply, &pins.replace("pin: 17", "pin: 18"))
+        .fails("the plant gateway cannot use this plugin");
+    ana.run(&["integrations", "remove", "Pump", "--yes"])
+        .gives("The integration Pump is removed.");
+
+    let edit = ["gateways", "edit", "north", "--name", "south"];
+    ana.run(&[&edit[..], &["--folder", "/south"]].concat())
+        .gives("It is changed.");
+    ana.run(&["gateways", "new-code", "south"])
+        .says("south has a new code.");
+    ana.run(&["gateways", "remove", "south"]).fails("add --yes");
+    ana.run(&["gateways", "remove", "south", "--yes"])
+        .gives("The gateway south is removed.");
+    ana.run(&["gateways", "list"])
+        .says("There are no gateways.");
+    drop(running);
+}
+
+/// The one of a gateway.
+struct Computer(PathBuf);
+
+impl Computer {
+    fn new() -> Self {
+        let name = format!("cokuyo-cli-gateway-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&folder).expect("a folder");
+        Self(folder)
+    }
+
+    fn command(&self) -> Command {
+        let server = std::env::var_os("COKUYO_SERVER").expect("COKUYO_SERVER has the program");
+        let mut command = Command::new(server);
+        command
+            .arg("--settings")
+            .arg(self.0.join("settings.yaml"))
+            .env_remove("COKUYO_SERVER")
+            .env("COKUYO_STORAGE_DATA_FOLDER", self.0.join("data"))
+            .env("COKUYO_TELEMETRY_MANAGEMENT_ADDRESS", "127.0.0.1:0");
+        command
+    }
+
+    fn run(&self, arguments: &str, wanted: &str) {
+        let data = self.0.join("data");
+        let mut command = self.command();
+        let command = command.args(arguments.split_whitespace());
+        let said = command.arg("--data-folder").arg(data).output();
+        let said = said.expect("ended");
+        let all = String::from_utf8([said.stdout, said.stderr].concat()).expect("text");
+        assert!(said.status.success() && all.contains(wanted), "{all}");
+    }
+}
+
+impl Drop for Computer {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 const OVEN: &str = "\
 oven:
   heat:

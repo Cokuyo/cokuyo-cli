@@ -18,7 +18,7 @@ use serde::de::DeserializeOwned;
 
 use crate::ask;
 use crate::commands::definitions::{
-    Definition, Definitions, Scalar, is_external, steps_of, to_fields,
+    Definition, Definitions, Gateways, SERVER, Scalar, is_external, steps_of, to_fields,
 };
 use crate::commands::profiles;
 use crate::error::{Failure, Result};
@@ -229,6 +229,7 @@ async fn update(
 
 async fn list(client: &Client, output: &Output) -> Result<()> {
     let answer = all(client).await?;
+    let gateways = gateways_of(&answer.integrations, client, output).await?;
     output.show(&answer, || {
         let rows = answer.integrations.iter().map(|one| {
             let status = one.status.clone().unwrap_or_default();
@@ -236,14 +237,31 @@ async fn list(client: &Client, output: &Output) -> Result<()> {
                 one.id.to_string(),
                 one.name.clone(),
                 one.plugin.clone(),
+                runs_on(one, &gateways),
                 one.point_count.to_string(),
                 state(&status),
                 status.error.unwrap_or_default(),
             ]
         });
-        let header = ["ID", "NAME", "PLUGIN", "POINTS", "STATE", "ERROR"];
+        let header = [
+            "ID", "NAME", "PLUGIN", "RUNS ON", "POINTS", "STATE", "ERROR",
+        ];
         table(header, rows, "There are no integrations.")
     })
+}
+
+/// The gateways of these integrations, if there is any and somebody reads their names.
+async fn gateways_of(some: &[Integration], client: &Client, output: &Output) -> Result<Gateways> {
+    let are_needed = !output.is_json() && some.iter().any(|one| one.gateway.is_some());
+    Gateways::for_these(client, are_needed).await
+}
+
+fn runs_on(integration: &Integration, gateways: &Gateways) -> String {
+    match integration.gateway {
+        Some(id) => gateways.name(id),
+        None if is_external(integration) => String::new(),
+        None => SERVER.to_owned(),
+    }
 }
 
 fn state(status: &IntegrationStatus) -> String {
@@ -259,6 +277,7 @@ async fn show(name: &str, client: &Client, output: &Output) -> Result<()> {
     let answer = api::GetIntegrationResponse {
         integration: Some(whole(client, id).await?),
     };
+    let gateways = gateways_of(answer.integration.as_slice(), client, output).await?;
     let profiles = if output.is_json() {
         Vec::new()
     } else {
@@ -266,11 +285,15 @@ async fn show(name: &str, client: &Client, output: &Output) -> Result<()> {
     };
     output.show(&answer, || {
         let integration = answer.integration.clone().unwrap_or_default();
-        described(&integration, &profiles)
+        described(&integration, &profiles, &gateways)
     })
 }
 
-fn described(integration: &Integration, profiles: &[ConversionProfile]) -> String {
+fn described(
+    integration: &Integration,
+    profiles: &[ConversionProfile],
+    gateways: &Gateways,
+) -> String {
     let status = integration.status.clone().unwrap_or_default();
     let pace = integration.pace.and_then(|pace| pace.max_per_second);
     let token = match integration.token_created_us {
@@ -282,6 +305,7 @@ fn described(integration: &Integration, profiles: &[ConversionProfile]) -> Strin
         ("Name", integration.name.clone()),
         ("Id", integration.id.to_string()),
         ("Plugin", integration.plugin.clone()),
+        ("Runs on", runs_on(integration, gateways)),
         ("Settings", Scalar::all_text(&integration.settings)),
         ("Secrets", integration.secrets.join(", ")),
         ("Token", token),
@@ -469,11 +493,14 @@ async fn apply(file: &Path, client: &Client, output: &Output) -> Result<()> {
 
     let profiles = profiles::all(client).await?.profiles;
     let known = all(client).await?.integrations;
-    check(&wanted, &profiles, &known)?;
+    let names_one = |one: &Definition| one.runs_on.as_ref().is_some_and(|name| name != SERVER);
+    let are_needed = wanted.integrations.values().any(names_one);
+    let gateways = Gateways::for_these(client, are_needed).await?;
+    check(&wanted, &profiles, &known, &gateways)?;
     let profiles = apply_profiles(&wanted, profiles, client, output).await?;
     for (name, definition) in &wanted.integrations {
         let current = known.iter().find(|one| one.name == *name);
-        let done = apply_one(name, definition, current, &profiles, client).await;
+        let done = apply_one(name, definition, current, &profiles, &gateways, client).await;
         let (answer, what) = done.map_err(|failure| of(name, definition, failure))?;
         output.line(&answer, || match answer.token.as_str() {
             "" => format!("{name} {what}."),
@@ -491,6 +518,7 @@ fn check(
     wanted: &Definitions,
     profiles: &[ConversionProfile],
     known: &[Integration],
+    gateways: &Gateways,
 ) -> Result<()> {
     let is_there = |name: &str| {
         wanted.profiles.contains_key(name) || profiles.iter().any(|profile| profile.name == name)
@@ -499,6 +527,10 @@ fn check(
         if let Some(profile) = definition.profiles().find(|profile| !is_there(profile)) {
             let why = format_args!("{name}: there is no profile {profile}");
             return Err(Failure::new(why));
+        }
+        if let Some(place) = &definition.runs_on {
+            let found = gateways.id(place);
+            found.map_err(|failure| Failure::new(format_args!("{name}: {failure}")))?;
         }
         let current = known.iter().find(|one| one.name == *name);
         if let Some(current) = current
@@ -565,6 +597,7 @@ async fn apply_one(
     wanted: &Definition,
     current: Option<&Integration>,
     profiles: &HashMap<String, u64>,
+    gateways: &Gateways,
     client: &Client,
 ) -> Result<(api::CreateIntegrationResponse, &'static str)> {
     let points = wanted.to_points(profiles)?;
@@ -574,6 +607,8 @@ async fn apply_one(
     });
     let secrets: Vec<_> = secrets.collect();
     let settings = to_fields(&wanted.settings);
+    let place = wanted.runs_on.as_deref().map(|name| gateways.id(name));
+    let place = place.transpose()?;
     let Some(current) = current else {
         let request = api::CreateIntegrationRequest {
             name: name.to_owned(),
@@ -583,17 +618,21 @@ async fn apply_one(
             secrets,
             pace: Some(wanted.pace.to_api()),
             points,
+            gateway: place,
         };
         let answer = client.api().create_integration(request).await?;
         return Ok((answer, "is created"));
     };
     let current = whole(client, current.id).await?;
-    let now = Definition::of(&current, &profiles_by_id(profiles))?;
+    let now = Definition::of(&current, &profiles_by_id(profiles), gateways)?;
+    let place = place.filter(|place| *place != current.gateway.unwrap_or_default());
     let same = Definition {
         enabled: wanted.enabled.or(now.enabled),
+        // `place` says it.
+        runs_on: now.runs_on.clone(),
         ..wanted.clone()
     };
-    let (integration, what) = if now == same {
+    let (integration, what) = if now == same && place.is_none() {
         (Some(current), "is already so")
     } else {
         let request = api::UpdateIntegrationRequest {
@@ -604,6 +643,7 @@ async fn apply_one(
             secrets,
             pace: (now.pace != wanted.pace).then(|| wanted.pace.to_api()),
             points: Some(NewPoints { points }),
+            gateway: place,
             ..Default::default()
         };
         let answer = client.api().update_integration(request).await?;
@@ -673,9 +713,11 @@ async fn export(
         integrations.push(whole(client, one.id).await?);
     }
     let profiles = profiles::all(client).await?.profiles;
+    let are_needed = integrations.iter().any(|one| one.gateway.is_some());
+    let gateways = Gateways::for_these(client, are_needed).await?;
     let mut all = Definitions::default();
     for integration in &integrations {
-        let definition = Definition::of(integration, &profiles)?;
+        let definition = Definition::of(integration, &profiles, &gateways)?;
         if !integration.secrets.is_empty() {
             note(format_args!(
                 "The secrets of {} are not in it: {}.",

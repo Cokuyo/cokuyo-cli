@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- `gateways`: the plant gateways, which run integrations at a plant that is far from the
+  server. `add` gives the command with which the computer joins, and `new-code` another one,
+  to replace it.
+- `runs_on` in the file of `integrations apply`, with the gateway where an integration runs.
+
 ## 0.4.0
 
 - `alarms`: `list` and `watch` those that need attention, `acknowledge` and `shelve` them, and

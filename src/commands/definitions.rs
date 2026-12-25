@@ -3,14 +3,19 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
+use cokuyo::Client;
 use cokuyo::api::field_value::Value;
 use cokuyo::api::{
-    ConversionProfile, ConversionStep, FieldValue, Integration, IntegrationPoint, NewPoint,
-    PointAccess, VariableRef, WriteMode, WritePace, variable_ref,
+    ConversionProfile, ConversionStep, FieldValue, Gateway, Integration, IntegrationPoint,
+    NewPoint, PointAccess, VariableRef, WriteMode, WritePace, variable_ref,
 };
 use serde::{Deserialize, Serialize, Serializer};
 
+use crate::commands::gateways;
 use crate::error::{Failure, Result};
+
+/// Where an integration runs when it is not in a gateway.
+pub(crate) const SERVER: &str = "server";
 
 /// How long a write waits for its turn when nobody says it, as the server has it.
 const USUAL_EXPIRY_MS: u32 = 5_000;
@@ -44,6 +49,10 @@ pub(crate) struct Definition {
     /// Left out, it stays as it is, and a new one runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) enabled: Option<bool>,
+    /// The name of a plant gateway, or [`SERVER`]. Left out, it stays where it is, and a
+    /// new one runs in the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) runs_on: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) settings: Fields,
     /// Those to store. The server never gives them back.
@@ -214,9 +223,45 @@ impl Step {
     }
 }
 
+/// The plant gateways, to put integrations in them.
+pub(crate) struct Gateways(Vec<Gateway>);
+
+impl Gateways {
+    /// They are asked only if some integration needs them, since not everybody may see
+    /// them.
+    pub(crate) async fn for_these(client: &Client, are_needed: bool) -> Result<Self> {
+        Ok(Self(if are_needed {
+            gateways::all(client).await?.gateways
+        } else {
+            Vec::new()
+        }))
+    }
+
+    /// The name of one or, when it cannot be seen or means the server, its id.
+    pub(crate) fn name(&self, id: u64) -> String {
+        let found = self.0.iter().find(|one| one.id == id);
+        let name = found.map(|one| &one.name).filter(|name| *name != SERVER);
+        name.map_or_else(|| id.to_string(), Clone::clone)
+    }
+
+    /// The id of what `runs_on` says, which is 0 for the server.
+    pub(crate) fn id(&self, name: &str) -> Result<u64> {
+        if name == SERVER {
+            return Ok(0);
+        }
+        let found = self.0.iter().find(|one| one.name == name);
+        let id = found.map(|one| one.id).or_else(|| name.parse().ok());
+        id.ok_or_else(|| Failure::new(format_args!("there is no gateway {name}")))
+    }
+}
+
 impl Definition {
     /// What an integration has now.
-    pub(crate) fn of(integration: &Integration, profiles: &[ConversionProfile]) -> Result<Self> {
+    pub(crate) fn of(
+        integration: &Integration,
+        profiles: &[ConversionProfile],
+        gateways: &Gateways,
+    ) -> Result<Self> {
         let name = &integration.name;
         if integration.plugin.is_empty() {
             let why = format_args!("{name} was stored by a later release and cannot be read");
@@ -229,6 +274,7 @@ impl Definition {
         Ok(Self {
             plugin: integration.plugin.clone(),
             enabled: Some(integration.enabled),
+            runs_on: integration.gateway.map(|id| gateways.name(id)),
             settings: fields(&integration.settings)?,
             secrets: BTreeMap::new(),
             pace: Pace {
@@ -333,6 +379,7 @@ integrations:
   'Pins: hall 2':
     plugin: raspberry-pi-pins
     enabled: false
+    runs_on: north
     settings: {numbering: '17', invert: true}
     pace: {max_per_second: 5}
     points:
@@ -346,6 +393,7 @@ integrations:
         let definitions = read(yaml).expect("read");
         let pins = &definitions.integrations["Pins: hall 2"];
         assert_eq!(pins.pace.expiry_ms, USUAL_EXPIRY_MS);
+        assert_eq!(pins.runs_on.as_deref(), Some("north"));
         assert_eq!(pins.settings["numbering"], Scalar::Text("17".to_owned()));
         assert_eq!(pins.points[0].columns["pin"], Scalar::Number(17.0));
         let written = serde_saphyr::to_string(&definitions).expect("written");
