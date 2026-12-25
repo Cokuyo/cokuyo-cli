@@ -4,6 +4,8 @@
 
 - `alarms`: `list` and `watch` those that need attention, `acknowledge` and `shelve` them, and
   take them `out-of-service` and `back-in-service`.
+- `notifications`: which alarms are told, to whom and when, defined in a YAML file with `apply`
+  and `export`. `notifiers`, which are also tried with `test`, and `notification-groups`.
 
 ## 0.3.0
 

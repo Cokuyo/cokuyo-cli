@@ -14,6 +14,7 @@ use cokuyo::api::{
     WriteMode,
 };
 use cokuyo::{Client, Error, Target};
+use serde::de::DeserializeOwned;
 
 use crate::ask;
 use crate::commands::definitions::{
@@ -32,8 +33,8 @@ pub(crate) enum Command {
         /// Its name or its id.
         integration: String,
     },
-    /// Show the plugins that integrations and profiles can use, or the settings of
-    /// one.
+    /// Show the plugins that integrations, profiles and notifiers can use, or the
+    /// settings of one.
     Plugins {
         /// Its id, such as raspberry-pi-pins.
         plugin: Option<String>,
@@ -367,6 +368,7 @@ async fn plugins(id: Option<String>, client: &Client, output: &Output) -> Result
         ("driver", &answer.drivers),
         ("transform", &answer.transforms),
         ("conversion", &answer.conversions),
+        ("notifier", &answer.notifiers),
     ];
     let all = kinds
         .iter()
@@ -449,7 +451,8 @@ fn values_of(field: &FormField) -> String {
     }
 }
 
-async fn apply(file: &Path, client: &Client, output: &Output) -> Result<()> {
+/// What a YAML file has, or the standard input when it is `-`.
+pub(crate) fn read_yaml<T: DeserializeOwned>(file: &Path) -> Result<T> {
     let wrong = |error: String| Failure::new(format_args!("{}: {error}", file.display()));
     let yaml = if file == Path::new("-") {
         let mut text = String::new();
@@ -458,8 +461,11 @@ async fn apply(file: &Path, client: &Client, output: &Output) -> Result<()> {
         fs::read_to_string(file)
     };
     let yaml = yaml.map_err(|error| wrong(error.to_string()))?;
-    let wanted: Definitions =
-        serde_saphyr::from_str(&yaml).map_err(|error| wrong(error.to_string()))?;
+    serde_saphyr::from_str(&yaml).map_err(|error| wrong(error.to_string()))
+}
+
+async fn apply(file: &Path, client: &Client, output: &Output) -> Result<()> {
+    let wanted: Definitions = read_yaml(file)?;
 
     let profiles = profiles::all(client).await?.profiles;
     let known = all(client).await?.integrations;
@@ -631,7 +637,7 @@ fn of(name: &str, definition: &Definition, failure: Failure) -> Failure {
 }
 
 /// `item` names what is at a position, and otherwise it is said by its number.
-fn named(what: &str, error: Error, item: impl Fn(usize) -> Option<String>) -> Failure {
+pub(crate) fn named(what: &str, error: Error, item: impl Fn(usize) -> Option<String>) -> Failure {
     let error = match error {
         Error::Server(mut error) => {
             for (position, wrong) in &mut error.items {

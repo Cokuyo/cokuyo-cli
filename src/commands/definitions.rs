@@ -94,7 +94,7 @@ enum Writes {
     All,
 }
 
-type Fields = BTreeMap<String, Scalar>;
+pub(crate) type Fields = BTreeMap<String, Scalar>;
 
 /// The value of a setting or a column.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -172,7 +172,7 @@ impl Pace {
     }
 }
 
-fn fields(given: &[FieldValue]) -> Result<Fields> {
+pub(crate) fn fields(given: &[FieldValue]) -> Result<Fields> {
     let given = given.iter().map(|field| {
         let value = Scalar::of(field).ok_or_else(|| {
             let why = "has a value of a later release; update this command";

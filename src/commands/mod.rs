@@ -11,11 +11,15 @@ mod history;
 mod integrations;
 mod login;
 mod namespace;
+mod notification_groups;
+mod notifications;
+mod notifiers;
 mod profiles;
 mod roles;
 mod service_accounts;
 mod tenant;
 mod tokens;
+mod told;
 mod users;
 mod values;
 
@@ -74,6 +78,18 @@ enum Command {
     /// The alarms that need attention: show, acknowledge and shelve them.
     #[command(subcommand)]
     Alarms(alarms::Command),
+    /// Who is told of the alarms and when: the notification rules, which are defined in a
+    /// file with the notifiers and the groups.
+    #[command(subcommand)]
+    Notifications(notifications::Command),
+    /// What the alarms are told through, such as the mail server of the company.
+    /// `notifications apply` creates them.
+    #[command(subcommand)]
+    Notifiers(notifiers::Command),
+    /// Users who are told of the alarms together, such as those of a shift.
+    /// `notifications apply` creates them.
+    #[command(subcommand)]
+    NotificationGroups(notification_groups::Command),
     /// Who did what: writes, changes of the configuration and logins. `audit verify`
     /// checks that nobody changed it.
     Audit(audit::Audit),
@@ -132,6 +148,11 @@ async fn ask(command: Command, who: &Who, client: &Client, output: &Output) -> R
         Command::History(command) => history::run(command, client, output).await,
         Command::Events(command) => events::run(command, client, output).await,
         Command::Alarms(command) => alarms::run(command, client, output).await,
+        Command::Notifications(command) => notifications::run(command, client, output).await,
+        Command::Notifiers(command) => notifiers::run(command, client, output).await,
+        Command::NotificationGroups(command) => {
+            notification_groups::run(command, client, output).await
+        }
         Command::Audit(command) => audit::run(command, client, output).await,
         Command::Namespace(command) => namespace::run(command, client, output).await,
         Command::Integrations(command) => integrations::run(command, client, output).await,

@@ -38,6 +38,9 @@ cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
 | `history` | Show what variables had in the past, or download it as CSV or Parquet. `history status` tells how the history is. |
 | `events` | Search what happened: alarms, the server itself, and who did what. Or download it as CSV or Parquet. |
 | `alarms` | `list` and `watch` those that need attention, `acknowledge`, `shelve` and `unshelve` them, take them `out-of-service` and `back-in-service`. |
+| `notifications` | Who is told of the alarms and when: `list` the rules, `apply` a YAML file and `export` it, `enable`, `disable`, `rename` and `remove` them. |
+| `notifiers` | What they are told through: `list` and `show` them, `test` one, `rename` and `remove` them. |
+| `notification-groups` | `list`, `rename` and `remove` the groups of users who are told together. |
 | `audit` | Only who did what: writes, changes of the configuration and logins. `audit verify` checks that nobody changed it. |
 | `namespace` | `show` the tree, `rename`, `move` and `remove` folders and variables, `apply` a YAML file and `export` it. |
 | `integrations` | `list` and `show` them, `apply` a YAML file and `export` it, `enable`, `disable`, `rename` and `remove` them, see the `plugins`, and give the token of an External driver. |
@@ -73,6 +76,41 @@ has seen the new one. With `12` alone, it is as it is now. Those that are shelve
 service are shown with `--hidden`.
 
 The alarms of a variable are defined in the file of `namespace apply`.
+
+## Who is told of the alarms
+
+`cokuyo notifications apply told.yaml` creates what the file has and the tenant does not,
+and changes the rest to be as it says. It removes nothing.
+
+```yaml
+notifiers:
+  Plant mail:
+    plugin: email
+    settings: {server: mail.example.com, user: plant, from: plant@example.com}
+    secrets: {password: the password}
+groups:
+  Night shift: [ana@example.com, luis@example.com]
+rules:
+  Ovens:
+    alarms: {folders: [/north/ovens], variables: [/north/door]}
+    min_priority: high
+    tells_return: true
+    steps:
+      - {through: Plant mail, groups: [Night shift]}
+      - {after: 10m, through: Plant mail, users: [boss@example.com]}
+```
+
+A step with `after` tells only of the alarms that are then still active and that nobody
+acknowledged. With `alarms: all`, a rule is for every alarm. A user is told only of the
+alarms of folders that they may see, while the `addresses` of a step, such as the URL of a
+webhook, are told of all of them.
+
+```sh
+cokuyo integrations plugins email
+cokuyo notifiers test "Plant mail" --to ana@example.com
+```
+
+The first one shows the settings of a plugin. `export` never writes the secrets.
 
 ## What happened
 

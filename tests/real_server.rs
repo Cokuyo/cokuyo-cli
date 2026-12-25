@@ -7,7 +7,7 @@
 
 mod common;
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -534,4 +534,164 @@ fn the_alarms_are_followed_and_acknowledged() {
         .says("is back in service");
     ana.run(&["alarms", "ack", "99999"]).fails("99999");
     ana.run(&["alarms", "unshelve", "99999"]).fails("99999");
+}
+
+/// A program that gets what a webhook sends, and gives each body.
+fn receiver() -> (String, std::sync::mpsc::Receiver<serde_json::Value>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let address = format!("http://{}/alarms", listener.local_addr().expect("one"));
+    let (give, got) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            let mut connection = BufReader::new(connection.expect("connected"));
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                connection.read_line(&mut line).expect("a header");
+                let line = line.trim().to_lowercase();
+                if let Some(given) = line.strip_prefix("content-length:") {
+                    length = given.trim().parse().expect("a length");
+                }
+                if line.is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            connection.read_exact(&mut body).expect("a body");
+            let answer = b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
+            connection.get_mut().write_all(answer).expect("answered");
+            let body = serde_json::from_slice(&body).expect("JSON");
+            if give.send(body).is_err() {
+                return;
+            }
+        }
+    });
+    (address, got)
+}
+
+const TOLD: &str = "\
+notifiers:
+  Maintenance:
+    plugin: webhook
+    secrets: {secret: Bearer 1234}
+groups:
+  Night: [ana@example.com]
+rules:
+  Ovens:
+    alarms: {folders: [/oven]}
+    min_priority: medium
+    tells_return: true
+    steps:
+      - {through: Maintenance, addresses: [ADDRESS]}
+      - {after: 2s, through: Maintenance, addresses: [ADDRESS/late]}
+";
+
+#[test]
+#[ignore = "it needs a server, in COKUYO_SERVER"]
+fn the_alarms_are_told_as_a_file_says() {
+    let mut plant = Plant::new("notifications");
+    let ana = Person::new("ana-notifications");
+    let address = plant.address();
+    let login = ["login", &address, "--email", "ana@example.com"];
+    let more = ["--key", &plant.key, "--password-stdin", "--no-keychain"];
+    ana.run_with(&[&login[..], &more[..]].concat(), PASSWORD)
+        .says("Logged in");
+    ana.run_with(&["namespace", "apply", "-"], OVEN)
+        .says("Created");
+    ana.run(&[
+        "tenant",
+        "settings",
+        "set",
+        "alarms.notification_window",
+        "1s",
+    ])
+    .says("");
+    ana.run(&["notifications", "list"]).says("nobody is told");
+    ana.run(&["integrations", "plugins"]).says("notifier");
+    ana.run(&["integrations", "plugins", "webhook"])
+        .says("secret");
+
+    let (url, told) = receiver();
+    let next = || told.recv_timeout(PATIENCE).expect("it is told");
+    let next_alarm = || {
+        let body = next();
+        assert_eq!(body["alarms"].as_array().map(Vec::len), Some(1), "{body}");
+        body["alarms"][0].clone()
+    };
+    let file = TOLD.replace("ADDRESS", &url);
+    let apply = ["notifications", "apply", "-"];
+    let wrong = file
+        .replace("groups: [Night]", "")
+        .replace("/oven", "/other");
+    let wrong = ana.run_with(&apply, &wrong);
+    assert_eq!(wrong.code, Some(1), "{wrong:?}");
+    assert!(wrong.err.contains("rule Ovens"), "{wrong:?}");
+    ana.run_with(&apply, &file.replace("[ana@", "[nobody@"))
+        .fails("Night: there is no user nobody@example.com");
+    ana.run_with(&apply, &file)
+        .says("The rule Ovens is created.");
+    let exported = ana.run(&["notifications", "export"]);
+    assert!(!exported.out.contains("1234"), "{exported:?}");
+    ana.run_with(&apply, &exported.out).gives(
+        "The notifier Maintenance is already so.\nThe group Night is already so.\n\
+         The rule Ovens is already so.",
+    );
+    let list = ana.run(&["notifications", "list"]);
+    list.says("/oven/**");
+    list.says("after 2s, Maintenance: ");
+    ana.run(&["notification-groups", "list"])
+        .says("ana@example.com");
+
+    let test = ["notifiers", "test", "Maintenance", "--to"];
+    ana.run(&[&test[..], &[&url]].concat())
+        .says("Check that it arrives");
+    assert_eq!(next()["alarms"], serde_json::json!([]));
+    ana.run(&[&test[..], &["http://127.0.0.1:1/"]].concat())
+        .fails("could not send it");
+    ana.run(&["notifiers", "show", "Maintenance"])
+        .says("Secrets  secret");
+
+    ana.run(&["values", "write", "/oven/door", "true"])
+        .gives("Written.");
+    ana.run(&["values", "write", "/oven/heat", "120"])
+        .gives("Written.");
+    let hot = next_alarm();
+    assert_eq!(hot["message"], "The oven is too hot", "{hot}");
+    assert_eq!(
+        (&hot["event"], &hot["path"]),
+        (&"active".into(), &"/oven/heat".into())
+    );
+    // The second step is told though the server was killed before it.
+    plant.kill();
+    plant.start();
+    let mut late = next_alarm();
+    if late["event"] == "active" {
+        assert_eq!(late, hot, "only what it was about to store comes twice");
+        late = next_alarm();
+    }
+    assert_eq!(late["event"], "unattended", "{late}");
+    ana.run(&["values", "write", "/oven/heat", "20"])
+        .gives("Written.");
+    assert_eq!(next_alarm()["event"], "returned");
+    assert_eq!(
+        next_alarm()["event"],
+        "returned",
+        "the second step told it too"
+    );
+    ana.run(&["events", "--category", "alarm"])
+        .says("notifier: Maintenance");
+
+    ana.run(&["notifiers", "remove", "Maintenance", "--yes"])
+        .fails("something else uses it");
+    ana.run(&["namespace", "remove", "/oven", "--yes"])
+        .fails("");
+    ana.run(&["notifications", "disable", "Ovens"])
+        .gives("It is disabled.");
+    ana.run(&["notifications", "list"]).says("disabled");
+    ana.run(&["notifications", "remove", "Ovens", "--yes"])
+        .gives("The rule Ovens is removed.");
+    ana.run(&["notification-groups", "remove", "Night", "--yes"])
+        .gives("The group Night is removed.");
+    ana.run(&["notifiers", "remove", "Maintenance", "--yes"])
+        .gives("The notifier Maintenance is removed.");
 }
