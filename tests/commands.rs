@@ -1,4 +1,5 @@
 //! The commands against a simulated server, which answers what each test tells it.
+#![expect(clippy::result_large_err, reason = "a test makes few of them")]
 
 mod common;
 

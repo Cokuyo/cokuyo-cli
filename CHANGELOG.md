@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- `namespace find`: the variables with some words or in some state, such as those with a bad
+  value, in the order that is asked for, with what they have.
+- `namespace apply --check`: what a file would create and change, without doing it.
+
 ## 0.5.0
 
 - `gateways`: the plant gateways, which run integrations at a plant that is far from the

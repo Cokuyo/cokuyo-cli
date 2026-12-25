@@ -175,11 +175,11 @@ async fn write(command: Write, client: &Client, output: &Output) -> Result<()> {
     })
 }
 
-/// The definition of some variables, in their order.
+/// The definition of some variables, in their order, or why there is none.
 async fn definitions(
     variables: &[VariableRef],
     client: &Client,
-) -> Result<Vec<std::result::Result<api::Variable, api::Error>>> {
+) -> Result<Vec<std::result::Result<api::Variable, String>>> {
     let mut all = Vec::with_capacity(variables.len());
     // The names go in the address of the request, which has a limit.
     for some in variables.chunks(50) {
@@ -199,8 +199,8 @@ async fn definitions(
                 Some(variable_description::Result::Variable(found)) => {
                     Ok(found.variable.unwrap_or_default())
                 }
-                Some(variable_description::Result::Error(error)) => Err(error),
-                _ => Err(api::Error::default()),
+                Some(variable_description::Result::Error(error)) => Err(error.message),
+                _ => Err(String::new()),
             });
         let mut with_id = found.by_ref().take(count).collect::<Vec<_>>().into_iter();
         for variable in some {
@@ -217,9 +217,9 @@ async fn definitions(
 async fn kinds(variables: &[VariableRef], client: &Client) -> Result<Vec<Kind>> {
     let found = definitions(variables, client).await?;
     let kinds = variables.iter().zip(found).map(|(variable, found)| {
-        let found = found.map_err(|error| {
+        let found = found.map_err(|refused| {
             let why = "to write without seeing the variable, give its --type";
-            Failure::new(format_args!("{variable}: {}; {why}", error.message))
+            Failure::new(format_args!("{variable}: {refused}; {why}"))
         })?;
         match found.r#type.and_then(|kind| kind.r#type) {
             Some(Type::IntType(_)) => Ok(Kind::Int),
@@ -344,7 +344,7 @@ fn line(name: &VariableRef, value: Option<&Value>, note: &str) -> String {
 }
 
 /// The value, its quality and its time.
-fn columns(value: Option<&Value>) -> [String; 3] {
+pub(super) fn columns(value: Option<&Value>) -> [String; 3] {
     let Some(value) = value else {
         return [String::new(), "no value yet".to_owned(), String::new()];
     };
@@ -369,7 +369,7 @@ fn path_json(name: &VariableRef) -> Json {
 }
 
 /// A `CurrentValue` of the protocol, in its JSON.
-fn reading_json(reading: &Reading) -> Json {
+pub(super) fn reading_json(reading: &Reading) -> Json {
     current_json(reading.id, reading.value.as_ref())
 }
 

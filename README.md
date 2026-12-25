@@ -42,7 +42,7 @@ cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
 | `notifiers` | What they are told through: `list` and `show` them, `test` one, `rename` and `remove` them. |
 | `notification-groups` | `list`, `rename` and `remove` the groups of users who are told together. |
 | `audit` | Only who did what: writes, changes of the configuration and logins. `audit verify` checks that nobody changed it. |
-| `namespace` | `show` the tree, `rename`, `move` and `remove` folders and variables, `apply` a YAML file and `export` it. |
+| `namespace` | `show` the tree, `find` variables, `rename`, `move` and `remove` folders and variables, `apply` a YAML file and `export` it. |
 | `integrations` | `list` and `show` them, `apply` a YAML file and `export` it, `enable`, `disable`, `rename` and `remove` them, see the `plugins`, and give the token of an External driver. |
 | `gateways` | The plant gateways: `add` one and get the command for its computer, `list` and `show` them, get a `new-code` to replace the computer, `update` them to the version of the server, `edit` and `remove` them. |
 | `profiles` | `list` and `remove` the conversion profiles. |
@@ -62,6 +62,18 @@ Without `--every`, it shows each value when there are few, and intervals when th
 many. A download has them all. The days are those of the plant, whose time zone is the
 setting `general.time_zone`. A file has its name only once it is whole: until then it
 ends in `.part`.
+
+## Finding variables
+
+```sh
+cokuyo namespace find pump3 temperature
+cokuyo namespace find --folder /north --state bad,empty --order time
+```
+
+Each word must be in the path of the variable, and one of them at least in its own name.
+
+`cokuyo namespace apply line1.yaml --check` says what a file would create and change, without
+doing it.
 
 ## The alarms
 

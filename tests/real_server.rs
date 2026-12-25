@@ -158,8 +158,28 @@ north:
   boxes: {type: int}
 ";
     let apply = ["namespace", "apply", "-"];
+    let check = ["namespace", "apply", "-", "--check"];
+    ana.run_with(&check, yaml).gives(
+        "It would create or change 3 folders, create 4 variables and change 0. \
+         Nothing is done yet.\n\
+         create  /north/\n\
+         create  /north/pump1/\n\
+         create  /north/pump1/speed  float up to 3000\n\
+         create  /north/pump2/\n\
+         create  /north/pump2/speed  float up to 3000\n\
+         create  /north/mode  text: auto, manual\n\
+         create  /north/boxes  int",
+    );
     ana.run_with(&apply, yaml)
         .gives("Created or changed 3 folders and 4 variables.");
+    ana.run_with(&check, &yaml.replace("3000", "2500"))
+        .says("create 0 variables and change 2.");
+    ana.run(&["namespace", "find", "PUMP2", "speed"]).gives(
+        "VARIABLE            VALUE  UNIT  QUALITY       TIME\n\
+         /north/pump2/speed         rpm   no value yet",
+    );
+    let bad = ["namespace", "find", "--state", "good,bad"];
+    ana.run(&bad).gives("There is no such variable.");
     ana.run_with(&apply, yaml)
         .gives("Nothing changed: the tree is already so.");
     ana.run(&["namespace", "show", "/north"]).gives(
@@ -196,6 +216,12 @@ north:
     let data = |position: usize| &read["variables"][position]["current"]["value"]["data"];
     assert_eq!(data(0)["floatValue"], 1200.0);
     assert_eq!(data(1)["intValue"], "-5");
+    let latest = ["--state", "good", "--order", "time", "--descending"];
+    let found = ana.run(&[&["namespace", "find", "speed"], &latest[..]].concat());
+    found.says("/north/pump1/speed  1200   rpm   good");
+    let find = ["namespace", "find", "--folder", "/north", "--limit", "1"];
+    let found = ana.run(&find);
+    assert!(found.err.contains("These are 1 of 3."), "{found:?}");
 
     // The history follows a little later.
     let since = Instant::now();

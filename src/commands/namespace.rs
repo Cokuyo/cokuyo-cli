@@ -1,5 +1,7 @@
 //! `namespace`: the tree of folders and variables.
 
+mod find;
+
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -18,7 +20,7 @@ use cokuyo::{Client, Error, ErrorCode, Target};
 
 use crate::ask;
 use crate::error::{Failure, Result};
-use crate::output::{Output, data_text, name_of, note, properties, table};
+use crate::output::{Output, data_text, name_of, note, plain, properties, table};
 
 const ROOT: &str = "/";
 
@@ -33,6 +35,9 @@ pub(crate) enum Command {
         #[arg(short, long)]
         recursive: bool,
     },
+    /// Find variables by their words or by the state of their value, and show what they
+    /// have.
+    Find(find::Find),
     /// Give a folder or a variable another name.
     Rename {
         /// The folder or the variable.
@@ -66,6 +71,9 @@ pub(crate) enum Command {
         /// The folder that the file is about, which must exist.
         #[arg(long, default_value = ROOT)]
         folder: String,
+        /// Say what it would create and change, without doing it.
+        #[arg(long)]
+        check: bool,
     },
     /// Write part of the tree as YAML, as `apply` takes it.
     Export {
@@ -81,6 +89,7 @@ pub(crate) enum Command {
 pub(crate) async fn run(command: Command, client: &Client, output: &Output) -> Result<()> {
     match command {
         Command::Show { path, recursive } => show(&path, recursive, client, output).await,
+        Command::Find(find) => find::find(find, client, output).await,
         Command::Rename { path, name } => {
             let paths = [path];
             let edits = edits(client, &paths, |thing| match thing {
@@ -127,7 +136,11 @@ pub(crate) async fn run(command: Command, client: &Client, output: &Output) -> R
             ask::before_removing(&format!("Remove {what}?"), yes)?;
             edit(&paths, edits, "Removed.", client, output).await
         }
-        Command::Apply { file, folder } => apply(&file, folder, client, output).await,
+        Command::Apply {
+            file,
+            folder,
+            check,
+        } => apply(&file, folder, check, client, output).await,
         Command::Export { folder, file } => export(folder, file.as_deref(), client, output).await,
     }
 }
@@ -365,7 +378,13 @@ fn alarm(alarm: &Alarm) -> String {
     format!("{condition} ({priority} priority)")
 }
 
-async fn apply(file: &Path, folder: String, client: &Client, output: &Output) -> Result<()> {
+async fn apply(
+    file: &Path,
+    folder: String,
+    only_check: bool,
+    client: &Client,
+    output: &Output,
+) -> Result<()> {
     let wrong = |error| Failure::new(format_args!("{}: {error}", file.display()));
     let yaml = if file == Path::new("-") {
         let mut text = String::new();
@@ -376,6 +395,7 @@ async fn apply(file: &Path, folder: String, client: &Client, output: &Output) ->
     let request = api::ImportNamespaceRequest {
         folder,
         yaml: yaml.map_err(wrong)?,
+        only_check,
     };
     let answer = client.api().import_namespace(request).await;
     let answer = answer.map_err(|error| match error {
@@ -390,10 +410,35 @@ async fn apply(file: &Path, folder: String, client: &Client, output: &Output) ->
     })?;
     output.show(&answer, || match (answer.folders, answer.variables) {
         (0, 0) => "Nothing changed: the tree is already so.".to_owned(),
+        _ if only_check => would_do(&answer),
         (folders, variables) => {
             format!("Created or changed {folders} folders and {variables} variables.")
         }
     })
+}
+
+/// What an import that was only checked would do.
+fn would_do(answer: &api::ImportNamespaceResponse) -> String {
+    let created = answer.created_variables;
+    let mut lines = vec![format!(
+        "It would create or change {} folders, create {created} variables and change {}. \
+         Nothing is done yet.",
+        answer.folders,
+        answer.variables.saturating_sub(created),
+    )];
+    let items = answer.items.iter().map(|item| {
+        let what = if item.exists { "change" } else { "create" };
+        let of = item.variable.as_ref().and_then(|of| of.r#type.as_ref());
+        let after = of.map_or_else(|| "/".to_owned(), |of| format!("  {}", kind(of)));
+        plain(&format!("{what}  {}{after}", item.path))
+    });
+    lines.extend(items);
+    let all = u64::from(answer.folders) + u64::from(answer.variables);
+    let more = all.saturating_sub(answer.items.len() as u64);
+    if more > 0 {
+        lines.push(format!("and {more} more"));
+    }
+    lines.join("\n")
 }
 
 async fn export(
