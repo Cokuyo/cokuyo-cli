@@ -493,9 +493,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "cokuyo"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c93060aaa12bddcef7d7436a7e94faa870f046bf390c76e3c318703413f67c6"
+version = "0.6.0"
 dependencies = [
  "futures-util",
  "getrandom 0.4.4",
@@ -520,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "cokuyo-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "clap",

@@ -1,6 +1,7 @@
 //! The commands, one module for each group.
 
 mod accounts;
+mod alarms;
 mod audit;
 mod context;
 mod definitions;
@@ -70,6 +71,9 @@ enum Command {
     /// Search and download what happened in the plant: alarms, the server itself, and who
     /// did what.
     Events(events::Events),
+    /// The alarms that need attention: show, acknowledge and shelve them.
+    #[command(subcommand)]
+    Alarms(alarms::Command),
     /// Who did what: writes, changes of the configuration and logins. `audit verify`
     /// checks that nobody changed it.
     Audit(audit::Audit),
@@ -127,6 +131,7 @@ async fn ask(command: Command, who: &Who, client: &Client, output: &Output) -> R
         Command::Values(command) => values::run(command, client, output).await,
         Command::History(command) => history::run(command, client, output).await,
         Command::Events(command) => events::run(command, client, output).await,
+        Command::Alarms(command) => alarms::run(command, client, output).await,
         Command::Audit(command) => audit::run(command, client, output).await,
         Command::Namespace(command) => namespace::run(command, client, output).await,
         Command::Integrations(command) => integrations::run(command, client, output).await,

@@ -89,11 +89,22 @@ enum Category {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
-enum Priority {
+pub(super) enum Priority {
     Low,
     Medium,
     High,
     Critical,
+}
+
+impl From<Priority> for AlarmPriority {
+    fn from(priority: Priority) -> Self {
+        match priority {
+            Priority::Low => Self::Low,
+            Priority::Medium => Self::Medium,
+            Priority::High => Self::High,
+            Priority::Critical => Self::Critical,
+        }
+    }
 }
 
 pub(crate) async fn run(events: Events, client: &Client, output: &Output) -> Result<()> {
@@ -105,12 +116,7 @@ pub(crate) async fn run(events: Events, client: &Client, output: &Output) -> Res
         Category::Access => EventCategory::Access,
     });
     let categories: Vec<_> = categories.collect();
-    let priority = events.priority.map(|priority| match priority {
-        Priority::Low => AlarmPriority::Low,
-        Priority::Medium => AlarmPriority::Medium,
-        Priority::High => AlarmPriority::High,
-        Priority::Critical => AlarmPriority::Critical,
-    });
+    let priority = events.priority.map(AlarmPriority::from);
     find(events.search, &categories, priority, client, output).await
 }
 
@@ -258,7 +264,7 @@ fn row(event: &api::Event, zone: &TimeZone) -> [String; 5] {
     ]
 }
 
-fn author(author: &api::EventAuthor) -> String {
+pub(super) fn author(author: &api::EventAuthor) -> String {
     let kind = name_of(author.kind().as_str_name(), "EVENT_AUTHOR_KIND_");
     match (author.name.as_str(), author.id) {
         ("", Some(id)) => format!("{kind} {id}"),

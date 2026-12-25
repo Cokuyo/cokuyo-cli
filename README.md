@@ -8,6 +8,7 @@ cokuyo login https://planta-norte
 cokuyo values watch /north/line1/temperature
 cokuyo values write /north/pump1/start true
 cokuyo history /north/pump1/speed --from 2026-12-01 --every 1h
+cokuyo alarms list /north
 cokuyo audit /north/pump1 --from 2026-12-01
 cokuyo namespace apply line1.yaml
 cokuyo users list --output json
@@ -36,6 +37,7 @@ cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
 | `values` | `read`, `write` and `watch` variables. |
 | `history` | Show what variables had in the past, or download it as CSV or Parquet. `history status` tells how the history is. |
 | `events` | Search what happened: alarms, the server itself, and who did what. Or download it as CSV or Parquet. |
+| `alarms` | `list` and `watch` those that need attention, `acknowledge`, `shelve` and `unshelve` them, take them `out-of-service` and `back-in-service`. |
 | `audit` | Only who did what: writes, changes of the configuration and logins. `audit verify` checks that nobody changed it. |
 | `namespace` | `show` the tree, `rename`, `move` and `remove` folders and variables, `apply` a YAML file and `export` it. |
 | `integrations` | `list` and `show` them, `apply` a YAML file and `export` it, `enable`, `disable`, `rename` and `remove` them, see the `plugins`, and give the token of an External driver. |
@@ -56,6 +58,21 @@ Without `--every`, it shows each value when there are few, and intervals when th
 many. A download has them all. The days are those of the plant, whose time zone is the
 setting `general.time_zone`. A file has its name only once it is whole: until then it
 ends in `.part`.
+
+## The alarms
+
+```sh
+cokuyo alarms list /north --priority high
+cokuyo alarms acknowledge 12@480 --comment "On my way"
+cokuyo alarms shelve 12 --for 1h --reason "Cleaning the sensor"
+```
+
+`list` names each alarm as `12@480`: its id, and the batch where it became active. If the
+alarm 12 became active again after that, acknowledging `12@480` is refused, because nobody
+has seen the new one. With `12` alone, it is as it is now. Those that are shelved or out of
+service are shown with `--hidden`.
+
+The alarms of a variable are defined in the file of `namespace apply`.
 
 ## What happened
 
@@ -129,8 +146,8 @@ nothing:
 | `COKUYO_TOKEN` | The token, from `cokuyo tokens create`. |
 | `COKUYO_KEY` | The fingerprint of the key of the server, if its certificate is not trusted. |
 
-`--output json` gives the result in the JSON of the REST API. `values watch` gives
-one JSON in each line. The result goes to the standard output, and everything else
+`--output json` gives the result in the JSON of the REST API. `values watch` and
+`alarms watch` give one JSON in each line. The result goes to the standard output, and everything else
 to the standard error.
 
 | Code | What it means |
@@ -138,7 +155,7 @@ to the standard error.
 | 0 | It is done. |
 | 1 | It is not done, and the standard error says why. |
 | 2 | The command is not well written. |
-| 3 | A write had no answer, so it may be done or not. Look at the variable before writing it again. |
+| 3 | A write, or what was asked of an alarm, had no answer, so it may be done or not. Look at how it is before doing it again. |
 | 4 | A journal of events is not whole: somebody changed it, or it is damaged. |
 
 ## License

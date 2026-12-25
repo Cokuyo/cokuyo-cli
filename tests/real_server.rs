@@ -432,3 +432,106 @@ fn integrations_are_defined_in_a_file() {
     ana.run(&["integrations", "show", "Furnace"])
         .fails("there is no integration Furnace");
 }
+
+const OVEN: &str = "\
+oven:
+  heat:
+    type: float
+    alarms:
+      - {high: 100, priority: high, message: The oven is too hot}
+  door:
+    type: bool
+    alarms:
+      - {equals: true, priority: low, message: The door is open}
+";
+
+#[test]
+#[ignore = "it needs a server, in COKUYO_SERVER"]
+fn the_alarms_are_followed_and_acknowledged() {
+    let mut plant = Plant::new("alarms");
+    let ana = Person::new("ana-alarms");
+    let address = plant.address();
+    let login = ["login", &address, "--email", "ana@example.com"];
+    let more = ["--key", &plant.key, "--password-stdin", "--no-keychain"];
+    ana.run_with(&[&login[..], &more[..]].concat(), PASSWORD)
+        .says("Logged in");
+    ana.run_with(&["namespace", "apply", "-"], OVEN)
+        .says("Created");
+    ana.run(&["alarms", "list"])
+        .gives("No alarm needs attention.");
+
+    let mut watch = ana
+        .command(&["alarms", "watch", "/oven", "-o", "json"])
+        .spawn()
+        .expect("started");
+    let lines = BufReader::new(watch.stdout.take().expect("piped")).lines();
+    let mut lines = lines.map(|line| line.expect("read"));
+    let mut next = || -> serde_json::Value {
+        let line = lines.next().expect("it goes on");
+        serde_json::from_str(&line).expect("JSON")
+    };
+    let first = next();
+    assert_eq!(first["changed"], serde_json::json!([]), "{first}");
+    let write = |variable: &str, value: &str| {
+        ana.run(&["values", "write", variable, value])
+            .gives("Written.");
+    };
+    write("/oven/heat", "120");
+    let hot = next()["changed"][0].clone();
+    assert_eq!(hot["message"], "The oven is too hot");
+    assert_eq!(hot["priority"], "ALARM_PRIORITY_HIGH");
+    let (id, seq) = (&hot["alarm"], &hot["activation"]["seq"]);
+    let id = id.as_str().expect("an id");
+    let old = format!("{id}@{}", seq.as_str().expect("a seq"));
+    write("/oven/door", "true");
+    assert_eq!(next()["changed"][0]["path"], "/oven/door");
+    let list = ana.run(&["alarms", "list"]);
+    list.says(&old);
+    let place = |what: &str| list.out.find(what).expect(what);
+    assert!(place("/oven/heat") < place("/oven/door"), "{list:?}");
+    let high = ana.run(&["alarms", "list", "--priority", "medium"]);
+    assert!(!high.out.contains("/oven/door"), "{high:?}");
+
+    // It becomes active again, and nobody has seen this time.
+    write("/oven/heat", "20");
+    assert!(next()["changed"][0]["activation"]["returned"].is_object());
+    write("/oven/heat", "130");
+    let again = next()["changed"][0]["activation"]["seq"].clone();
+    ana.run(&["alarms", "ack", &old]).fails("active again");
+    let new = format!("{id}@{}", again.as_str().expect("a seq"));
+    let acknowledge = ["alarms", "acknowledge", &new, "--comment", "On my way"];
+    let done = format!("The alarm {id} is acknowledged.");
+    ana.run(&acknowledge).gives(&done);
+    let by = next()["changed"][0]["activation"]["acknowledged"].clone();
+    assert_eq!(by["comment"], "On my way");
+    ana.run(&["alarms", "ack", id]).says("already");
+    ana.run(&["alarms", "list"]).says("acknowledged by");
+
+    let shelve = ["alarms", "shelve", id, "--reason", "Cleaning", "--for"];
+    ana.run(&[&shelve[..], &["9h"]].concat()).fails("8");
+    ana.run(&[&shelve[..], &["1h"]].concat()).says("is shelved");
+    assert_eq!(next()["removed"][0], id);
+    let list = ana.run(&["alarms", "list"]);
+    assert!(!list.out.contains("/oven/heat"), "{list:?}");
+    ana.run(&["alarms", "list", "--hidden"]).says("Cleaning");
+
+    // What is shelved and acknowledged is so after the server comes back.
+    plant.kill();
+    assert_eq!(next()["isCurrent"], false);
+    plant.start();
+    assert_eq!(next()["isCurrent"], true);
+    ana.run(&["alarms", "unshelve", id])
+        .says("no longer shelved");
+    let back = next()["changed"][0].clone();
+    assert_eq!(back["activation"]["acknowledged"]["comment"], "On my way");
+    watch.kill().expect("killed");
+    watch.wait().expect("ended");
+
+    let off = ["alarms", "out-of-service", id, "--reason", "Repair"];
+    ana.run(&off).says("is out of service");
+    ana.run(&["alarms", "list", "--hidden"]).says("Repair");
+    ana.run(&["alarms", "back-in-service", id])
+        .says("is back in service");
+    ana.run(&["alarms", "ack", "99999"]).fails("99999");
+    ana.run(&["alarms", "unshelve", "99999"]).fails("99999");
+}

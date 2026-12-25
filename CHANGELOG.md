@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- `alarms`: `list` and `watch` those that need attention, `acknowledge` and `shelve` them, and
+  take them `out-of-service` and `back-in-service`.
+
 ## 0.3.0
 
 - `events`: what happened in the plant, as a table, as JSON or as a CSV or Parquet file.
