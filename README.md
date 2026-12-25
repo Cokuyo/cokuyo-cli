@@ -7,6 +7,7 @@ with the variables of a server and administers it, from a terminal or a script.
 cokuyo login https://planta-norte
 cokuyo values watch /north/line1/temperature
 cokuyo values write /north/pump1/start true
+cokuyo history /north/pump1/speed --from 2026-12-01 --every 1h
 cokuyo namespace apply line1.yaml
 cokuyo users list --output json
 ```
@@ -32,11 +33,24 @@ cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
 | `login`, `logout`, `whoami`, `password` | Log in to a server, log out, show who is logged in, change your password. |
 | `context` | The servers where you logged in. `context use <name>` goes to another. |
 | `values` | `read`, `write` and `watch` variables. |
+| `history` | Show what variables had in the past, or download it as CSV or Parquet. `history status` tells how the history is. |
 | `namespace` | `show` the tree, `rename`, `move` and `remove` folders and variables, `apply` a YAML file and `export` it. |
 | `tenant settings` | Show the settings, `set` them and `reset` them. |
 | `users`, `roles`, `service-accounts`, `tokens` | Who may log in, and what they may do. |
 
 What removes something asks first. A script answers with `--yes`.
+
+## The history
+
+```sh
+cokuyo history /north/pump1/speed --from 2026-12-01 --every 1d
+cokuyo history /north/pump1/speed --from 2026-12-01 --file december.parquet
+```
+
+Without `--every`, it shows each value when there are few, and intervals when there are
+many. A download has them all. The days are those of the plant, whose time zone is the
+setting `general.time_zone`. A file has its name only once it is whole: until then it
+ends in `.part`.
 
 ## Logging in
 

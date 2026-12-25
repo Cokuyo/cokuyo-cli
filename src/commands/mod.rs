@@ -2,6 +2,7 @@
 
 mod accounts;
 mod context;
+mod history;
 mod login;
 mod namespace;
 mod roles;
@@ -58,6 +59,8 @@ enum Command {
     /// Read, write and watch variables.
     #[command(subcommand)]
     Values(values::Command),
+    /// Show and download what variables had in the past.
+    History(history::History),
     /// Show and change the tree of folders and variables.
     #[command(subcommand)]
     Namespace(namespace::Command),
@@ -103,6 +106,7 @@ async fn ask(command: Command, who: &Who, client: &Client, output: &Output) -> R
         Command::Whoami => login::whoami(who, client, output).await,
         Command::Password(password) => login::password(client, password).await,
         Command::Values(command) => values::run(command, client, output).await,
+        Command::History(command) => history::run(command, client, output).await,
         Command::Namespace(command) => namespace::run(command, client, output).await,
         Command::Tenant(command) => tenant::run(command, client, output).await,
         Command::Users(command) => users::run(command, client, output).await,

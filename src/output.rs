@@ -8,6 +8,7 @@ use std::io::{self, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::ValueEnum;
+use cokuyo::api;
 use comfy_table::presets::NOTHING;
 use comfy_table::{Cell, ContentArrangement, Table};
 use jiff::Timestamp;
@@ -135,12 +136,28 @@ pub(crate) fn name_of(name: &str, prefix: &str) -> String {
     name.to_lowercase().replace('_', " ")
 }
 
+/// Data of the protocol.
+pub(crate) fn data_text(data: api::Data) -> String {
+    use api::data::Data;
+    match data.data {
+        Some(Data::IntValue(value)) => value.to_string(),
+        Some(Data::FloatValue(value)) => value.to_string(),
+        Some(Data::BoolValue(value)) => value.to_string(),
+        Some(Data::TextValue(value)) => value,
+        _ => "?".to_owned(),
+    }
+}
+
 /// A time of the protocol, in microseconds, where the person is.
 pub(crate) fn time(micros: i64) -> String {
+    time_in(micros, &TimeZone::system())
+}
+
+pub(crate) fn time_in(micros: i64, zone: &TimeZone) -> String {
     let Ok(time) = Timestamp::from_microsecond(micros) else {
         return "?".to_owned();
     };
-    let time = time.to_zoned_datetime(TimeZone::system());
+    let time = time.to_zoned_datetime(zone.clone());
     time.strftime("%Y-%m-%d %H:%M:%S%.3f").to_string()
 }
 
