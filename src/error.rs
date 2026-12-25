@@ -19,6 +19,9 @@ pub(crate) enum Failure {
     Json(#[from] serde_json::Error),
     #[error("the YAML cannot be written: {0}")]
     Yaml(#[from] serde_saphyr::ser::Error),
+    /// Somebody changed a journal of events, or it is damaged.
+    #[error("{0}")]
+    NotWhole(String),
     /// It is about something that the command itself knows.
     #[error("{0}")]
     Other(String),
@@ -34,15 +37,17 @@ impl Failure {
         match self {
             Self::Io(error) => error.kind() == io::ErrorKind::BrokenPipe,
             Self::Json(error) => error.io_error_kind() == Some(io::ErrorKind::BrokenPipe),
-            Self::Sdk(_) | Self::Yaml(_) | Self::Other(_) => false,
+            Self::Sdk(_) | Self::Yaml(_) | Self::NotWhole(_) | Self::Other(_) => false,
         }
     }
 
     /// 3 for a write that may be done or not, which a script must not take for
-    /// one that failed. Clap gives 2 when the command is not well written.
+    /// one that failed, and 4 for a journal that is not whole. Clap gives 2 when the
+    /// command is not well written.
     pub(crate) fn exit_code(&self) -> ExitCode {
         match self {
             Self::Sdk(Error::WriteUnknown) => ExitCode::from(3),
+            Self::NotWhole(_) => ExitCode::from(4),
             _ => ExitCode::FAILURE,
         }
     }
@@ -92,10 +97,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_an_unknown_write_has_its_own_code() {
+    fn what_a_script_must_tell_apart_has_its_own_code() {
         let code = |failure: Failure| format!("{:?}", failure.exit_code());
         let of = |code: u8| format!("{:?}", ExitCode::from(code));
         assert_eq!(code(Error::WriteUnknown.into()), of(3));
+        assert_eq!(code(Failure::NotWhole("changed".to_owned())), of(4));
         assert_eq!(code(Error::Timeout.into()), of(1));
         assert_eq!(code(Failure::new("no")), of(1));
     }

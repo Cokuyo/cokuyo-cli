@@ -216,6 +216,16 @@ north:
     assert!(saved.starts_with(b"PAR1") && saved.ends_with(b"PAR1"));
     ana.run(&["history", "status"]).says("Every value since");
 
+    let writes = ["audit", SPEED, "--kind", "write"];
+    while !ana.run(&writes).out.contains(" -> 1200") {
+        assert!(since.elapsed() < PATIENCE, "it is not in the audit trail");
+        sleep(Duration::from_millis(100));
+    }
+    ana.run(&["events", "--kind", "tenant_started"])
+        .says("tenant_started");
+    ana.run(&["audit", "--format", "csv"]).says(",1200.0,");
+    ana.run(&["audit", "verify"]).says("Nobody changed it.");
+
     ana.run(&["values", "write", SPEED, "9000"])
         .fails("outside the limits");
     ana.run(&["values", "write", "/north/mode", "fast"])

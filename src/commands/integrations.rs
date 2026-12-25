@@ -195,7 +195,7 @@ async fn all(client: &Client) -> Result<ListIntegrationsResponse> {
 }
 
 /// An integration, by its name or its id, without its points.
-async fn find(client: &Client, name: &str) -> Result<Integration> {
+pub(crate) async fn find(client: &Client, name: &str) -> Result<Integration> {
     find_in(&all(client).await?.integrations, name).cloned()
 }
 
