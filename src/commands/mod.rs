@@ -19,6 +19,7 @@ mod notifiers;
 mod profiles;
 mod roles;
 mod service_accounts;
+mod status;
 mod tenant;
 mod tokens;
 mod told;
@@ -63,6 +64,9 @@ enum Command {
     Logout,
     /// Show who is logged in, where, and what they may do.
     Whoami,
+    /// Show how the server is: its disk, its log, its history, its integrations and its
+    /// gateways. It needs to see all the variables.
+    Status,
     /// Change your password. Your other sessions end.
     Password(login::Password),
     /// The servers where you logged in, and the one in use.
@@ -156,6 +160,7 @@ async fn ask(command: Command, who: &Who, client: &Client, output: &Output) -> R
         Command::Login(_) | Command::Context { .. } => Ok(()),
         Command::Logout => login::logout(client).await,
         Command::Whoami => login::whoami(who, client, output).await,
+        Command::Status => status::run(client, output).await,
         Command::Password(password) => login::password(client, password).await,
         Command::Values(command) => values::run(command, client, output).await,
         Command::History(command) => history::run(command, client, output).await,

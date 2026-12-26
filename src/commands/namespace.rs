@@ -2,6 +2,8 @@
 
 mod find;
 
+pub(super) use find::look;
+
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};

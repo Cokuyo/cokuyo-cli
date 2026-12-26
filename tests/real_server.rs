@@ -178,7 +178,14 @@ north:
         "VARIABLE            VALUE  UNIT  QUALITY       TIME\n\
          /north/pump2/speed         rpm   no value yet",
     );
-    let bad = ["namespace", "find", "--state", "good,bad"];
+    let bad = [
+        "namespace",
+        "find",
+        "--folder",
+        "/north",
+        "--state",
+        "good,bad",
+    ];
     ana.run(&bad).gives("There is no such variable.");
     ana.run_with(&apply, yaml)
         .gives("Nothing changed: the tree is already so.");
@@ -470,6 +477,10 @@ fn a_gateway_is_added_and_joins() {
     let more = ["--key", &plant.key, "--password-stdin", "--no-keychain"];
     ana.run_with(&[&login[..], &more[..]].concat(), PASSWORD)
         .says("Logged in");
+    let status = ana.run(&["status"]);
+    status.says("The server is good.");
+    status.says("server/disk_free");
+    status.says(" d\n");
     let add = ["gateways", "add", "north", "--folder", "/north"];
     ana.run(&add).fails("there is no such folder");
     ana.run_with(&["namespace", "apply", "-"], "north: {}\nsouth: {}\n")

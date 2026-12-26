@@ -34,6 +34,7 @@ cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
 | --- | --- |
 | `login`, `logout`, `whoami`, `password` | Log in to a server, log out, show who is logged in, change your password. |
 | `context` | The servers where you logged in. `context use <name>` goes to another. |
+| `status` | How the server is: its disk, its certificate, its log, its history, its integrations and its gateways. It needs to see all the variables. |
 | `values` | `read`, `write` and `watch` variables. |
 | `history` | Show what variables had in the past, or download it as CSV or Parquet. `history status` tells how the history is. |
 | `events` | Search what happened: alarms, the server itself, and who did what. Or download it as CSV or Parquet. |

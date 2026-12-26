@@ -242,6 +242,21 @@ async fn a_program_logs_in_with_its_token() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_status_is_only_of_whoever_sees_the_server() {
+    let server = Server::start(|what, _| match what {
+        what if what.starts_with("GET /api/v1/namespace/find?") => {
+            Ok(api::FindVariablesResponse::default().encode_to_vec())
+        }
+        what => not_asked(what),
+    })
+    .await;
+    let person = server.log_in("health");
+    person
+        .run(&["status"])
+        .fails("only whoever sees all the variables");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_list_has_every_page() {
     let server = Server::start(|what, _| match what {
         "GET /api/v1/users" => {
