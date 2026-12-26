@@ -145,7 +145,7 @@ pub(crate) async fn run(command: Command, client: &Client, output: &Output) -> R
     }
 }
 
-fn folder_at(path: &str) -> api::FolderRef {
+pub(crate) fn folder_at(path: &str) -> api::FolderRef {
     api::FolderRef {
         folder: Some(folder_ref::Folder::Path(path.to_owned())),
     }
@@ -171,7 +171,10 @@ pub(crate) async fn browse(
 }
 
 /// What some paths are: `None` for those that are not variables.
-async fn variables_at(client: &Client, paths: &[String]) -> Result<Vec<Option<LocatedVariable>>> {
+pub(crate) async fn variables_at(
+    client: &Client,
+    paths: &[String],
+) -> Result<Vec<Option<LocatedVariable>>> {
     let mut all = Vec::with_capacity(paths.len());
     // The paths go in the address of the request, which has a limit.
     for some in paths.chunks(50) {
@@ -189,6 +192,25 @@ async fn variables_at(client: &Client, paths: &[String]) -> Result<Vec<Option<Lo
     }
     if all.len() != paths.len() {
         return Err(Failure::new("the server left out a variable"));
+    }
+    Ok(all)
+}
+
+/// What some variables are, in their order: `None` for those that are not there.
+pub(crate) async fn located(client: &Client, ids: &[u64]) -> Result<Vec<Option<LocatedVariable>>> {
+    let mut all = Vec::with_capacity(ids.len());
+    // The ids go in the address of the request, which has a limit.
+    for some in ids.chunks(200) {
+        let request = api::DescribeVariablesRequest {
+            ids: some.to_vec(),
+            ..Default::default()
+        };
+        let answer = client.api().describe_variables(request).await?;
+        let found = answer.variables.into_iter().map(|found| found.result);
+        all.extend(found.map(|result| match result {
+            Some(variable_description::Result::Variable(found)) => Some(found),
+            _ => None,
+        }));
     }
     Ok(all)
 }

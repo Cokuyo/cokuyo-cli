@@ -46,6 +46,7 @@ cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
 | `integrations` | `list` and `show` them, `apply` a YAML file and `export` it, `enable`, `disable`, `rename` and `remove` them, see the `plugins`, and give the token of an External driver. |
 | `gateways` | The plant gateways: `add` one and get the command for its computer, `list` and `show` them, get a `new-code` to replace the computer, `update` them to the version of the server, `edit` and `remove` them. |
 | `profiles` | `list` and `remove` the conversion profiles. |
+| `views` | What the operators see of the plant: `list` the views, also only those `--using` a variable or a folder, `export` them as YAML and `apply` it, `rename` and `remove` them. `views entry` is the one that each role sees first. |
 | `tenant settings` | Show the settings, `set` them and `reset` them. |
 | `users`, `roles`, `service-accounts`, `tokens` | Who may log in, and what they may do. |
 
@@ -124,6 +125,36 @@ cokuyo notifiers test "Plant mail" --to ana@example.com
 ```
 
 The first one shows the settings of a plugin. `export` never writes the secrets.
+
+## The views
+
+The views are drawn in the web app. In a file they can go from one server to another, or be
+kept with the rest of a project:
+
+```sh
+cokuyo views export Ovens --file ovens.yaml
+cokuyo views apply ovens.yaml
+cokuyo views entry set Ovens --role operator
+```
+
+```yaml
+views:
+  Ovens:
+    size: [1920, 1080]
+    elements:
+      - id: 1
+        type: tank
+        at: [100, 80]
+        size: [200, 300]
+        variables: {level: /north/tank/level}
+      - type: pipe
+        from: {element: 1, at: [200, 150]}
+        to: {at: [600, 230]}
+```
+
+The variables go by their paths, which must be in the server where the file is applied. The
+elements go from back to front, and only those that a connector is joined to need an `id`.
+`apply` removes no view, and the operators see each change at once.
 
 ## What happened
 

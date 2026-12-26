@@ -23,6 +23,7 @@ mod tokens;
 mod told;
 mod users;
 mod values;
+mod views;
 
 use clap::{Parser, Subcommand};
 use cokuyo::Client;
@@ -107,6 +108,10 @@ enum Command {
     /// creates them.
     #[command(subcommand)]
     Profiles(profiles::Command),
+    /// What the operators see of the plant: its views, which are drawn in the web app and
+    /// can go from one server to another in a file.
+    #[command(subcommand)]
+    Views(views::Command),
     /// The settings of the whole tenant.
     #[command(subcommand)]
     Tenant(tenant::Command),
@@ -162,6 +167,7 @@ async fn ask(command: Command, who: &Who, client: &Client, output: &Output) -> R
         Command::Integrations(command) => integrations::run(command, client, output).await,
         Command::Gateways(command) => gateways::run(command, who, client, output).await,
         Command::Profiles(command) => profiles::run(command, client, output).await,
+        Command::Views(command) => views::run(command, client, output).await,
         Command::Tenant(command) => tenant::run(command, client, output).await,
         Command::Users(command) => users::run(command, client, output).await,
         Command::Roles(command) => roles::run(command, client, output).await,

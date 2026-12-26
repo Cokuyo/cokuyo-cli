@@ -1,11 +1,11 @@
 //! `namespace find`: the variables with some words, or in some state.
 
 use clap::{Args, ValueEnum};
-use cokuyo::api::{self, LocatedVariable, VariableOrder, VariableState, variable_description};
+use cokuyo::api::{self, VariableOrder, VariableState};
 use cokuyo::{Client, VariableRef};
 use serde_json::json;
 
-use super::{ROOT, folder_at};
+use super::{ROOT, folder_at, located};
 use crate::commands::values::{columns, reading_json};
 use crate::error::Result;
 use crate::output::{Output, note, table};
@@ -115,23 +115,4 @@ pub(super) async fn find(find: Find, client: &Client, output: &Output) -> Result
         ));
     }
     Ok(())
-}
-
-/// What some variables are, in their order: `None` for those that are not there.
-async fn located(client: &Client, ids: &[u64]) -> Result<Vec<Option<LocatedVariable>>> {
-    let mut all = Vec::with_capacity(ids.len());
-    // The ids go in the address of the request, which has a limit.
-    for some in ids.chunks(200) {
-        let request = api::DescribeVariablesRequest {
-            ids: some.to_vec(),
-            ..Default::default()
-        };
-        let answer = client.api().describe_variables(request).await?;
-        let found = answer.variables.into_iter().map(|found| found.result);
-        all.extend(found.map(|result| match result {
-            Some(variable_description::Result::Variable(found)) => Some(found),
-            _ => None,
-        }));
-    }
-    Ok(all)
 }

@@ -5,6 +5,9 @@
 - `namespace find`: the variables with some words or in some state, such as those with a bad
   value, in the order that is asked for, with what they have.
 - `namespace apply --check`: what a file would create and change, without doing it.
+- `views`: `list`, `rename` and `remove` the views of the operators, and take them from one
+  server to another in a YAML file with `export` and `apply`. `views list --using` says which
+  ones use a variable or a folder, and `views entry` which one each role sees first.
 
 ## 0.5.0
 

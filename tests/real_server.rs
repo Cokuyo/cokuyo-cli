@@ -873,3 +873,88 @@ fn the_alarms_are_told_as_a_file_says() {
     ana.run(&["notifiers", "remove", "Maintenance", "--yes"])
         .gives("The notifier Maintenance is removed.");
 }
+
+const OVENS: &str = "\
+views:
+  Ovens:
+    size: [800, 600]
+    elements:
+      - {id: 1, type: tank, at: [10, 20], size: [100, 200], variables: {level: /oven/heat}}
+      - {type: pipe, from: {element: 1, at: [100, 50]}, to: {at: [400, 70]}}
+      - {type: link, at: [500, 20], size: [90, 30], view: Plant}
+  Plant:
+    elements:
+      - {type: link, at: [0, 0], size: [90, 30], view: Ovens, settings: {text: '12'}}
+";
+
+#[test]
+#[ignore = "it needs a server, in COKUYO_SERVER"]
+fn the_views_go_from_one_server_to_another_in_a_file() {
+    let plant = Plant::new("views");
+    let ana = Person::new("ana-views");
+    let address = plant.address();
+    let login = ["login", &address, "--email", "ana@example.com"];
+    let more = ["--key", &plant.key, "--password-stdin", "--no-keychain"];
+    ana.run_with(&[&login[..], &more[..]].concat(), PASSWORD)
+        .says("Logged in");
+    let apply = ["views", "apply", "-"];
+    ana.run(&["views", "list"]).says("There are no views.");
+    ana.run_with(&apply, OVENS).fails("\n  /oven/heat");
+    ana.run_with(&["namespace", "apply", "-"], OVEN)
+        .says("Created");
+    ana.run_with(&apply, &OVENS.replace("view: Plant", "view: Other"))
+        .fails("view Ovens: there is no view Other");
+    ana.run_with(&apply, &OVENS.replace("element: 1", "element: 5"))
+        .fails("view Ovens: element 2 (pipe)");
+    ana.run(&["views", "list"]).says("There are no views.");
+
+    ana.run_with(&apply, OVENS)
+        .gives("The view Ovens is created.\nThe view Plant is created.");
+    let exported = ana.run(&["views", "export"]);
+    exported.says("level: /oven/heat");
+    exported.says("view: Plant");
+    let same = "The view Ovens is already so.\nThe view Plant is already so.";
+    ana.run_with(&apply, &exported.out).gives(same);
+    ana.run_with(&apply, OVENS).gives(same);
+    let one = ana.run(&["views", "export", "Plant"]);
+    assert!(!one.out.contains("tank"), "{one:?}");
+    ana.run_with(
+        &apply,
+        &one.out.replace("'12'", "Go").replace("\"12\"", "Go"),
+    )
+    .gives("The view Plant is changed.");
+
+    for path in ["/oven/heat", "/oven"] {
+        let using = ana.run(&["views", "list", "--using", path]);
+        using.says("800 x 600");
+        assert!(!using.out.contains("1920"), "{using:?}");
+    }
+    ana.run(&["views", "list", "--using", "/oven/door"])
+        .says("No view uses it.");
+    ana.run(&["views", "list", "--leading-to", "Ovens"])
+        .says("1920 x 1080");
+
+    ana.run(&["views", "entry", "set", "Ovens", "--role", "operator"])
+        .gives("The first view is now Ovens.");
+    ana.run(&["views", "entry", "set", "Plant"])
+        .gives("The first view is now Plant.");
+    let entry = ana.run(&["views", "entry"]);
+    entry.says("operator              Ovens");
+    entry.says("(everybody else)      Plant");
+    ana.run(&["views", "entry", "clear", "--role", "operator"])
+        .says("no first view");
+
+    ana.run(&["views", "rename", "Ovens", "Hall"])
+        .gives("Renamed.");
+    ana.run(&["views", "remove", "Hall"]).fails("add --yes");
+    ana.run(&["views", "remove", "Hall", "--yes"])
+        .gives("The view Hall is removed.");
+    ana.run(&["namespace", "remove", "/oven", "--yes"])
+        .gives("Removed.");
+    let since = Instant::now();
+    let removed = ["audit", "--kind", "view_removed"];
+    while !ana.run(&removed).out.contains("view Hall") {
+        assert!(since.elapsed() < PATIENCE, "it is not in the audit trail");
+        sleep(Duration::from_millis(100));
+    }
+}
