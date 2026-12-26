@@ -12,8 +12,8 @@ use crate::output::{Output, note, table};
 
 #[derive(Debug, Args)]
 pub(crate) struct Find {
-    /// Words of the path, such as pump3 temperature, in capitals or not. One of them at
-    /// least must be in the name of the variable. All the variables if none is given.
+    /// Words of the path, such as pump3 temperature, in capitals or not. All the
+    /// variables if none is given.
     words: Vec<String>,
     /// Look only in this folder and those inside it.
     #[arg(long, value_name = "PATH", default_value = ROOT)]

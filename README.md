@@ -70,7 +70,7 @@ cokuyo namespace find pump3 temperature
 cokuyo namespace find --folder /north --state bad,empty --order time
 ```
 
-Each word must be in the path of the variable, and one of them at least in its own name.
+Each word must be in the path of the variable: in its name, or in that of a folder it is in.
 
 `cokuyo namespace apply line1.yaml --check` says what a file would create and change, without
 doing it.
