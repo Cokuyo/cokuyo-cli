@@ -16,6 +16,9 @@
 - `views`: `list`, `rename` and `remove` the views of the operators, and take them from one
   server to another in a YAML file with `export` and `apply`. `views list --using` says which
   ones use a variable or a folder, and `views entry` which one each role sees first.
+- `backups`: `list` those that the server keeps, and `create` one now.
+- `tenant export` takes everything that a server has away in one file with a password, and
+  `tenant import` puts such a file in the place of what a server has.
 - `graphics`: `list`, `add`, `replace`, `download`, `rename` and `remove` the images and the
   symbols that the views show, and take them from one server to another with `export` and
   `apply`. `views list --showing` says which views have one.

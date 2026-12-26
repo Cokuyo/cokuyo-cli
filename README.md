@@ -50,6 +50,8 @@ cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
 | `views` | What the operators see of the plant: `list` the views, also only those `--using` a variable or a folder, `export` them as YAML and `apply` it, `rename` and `remove` them. `views entry` is the one that each role sees first. |
 | `graphics` | The images and the symbols that the views show: `list` them, `add` files, `replace` the file of one, `download` it, `rename` and `remove` them, `export` them to a folder and `apply` it. |
 | `tenant settings` | Show the settings, `set` them and `reset` them. |
+| `tenant export`, `tenant import` | Take everything that a server has to another one, in a file with a password. |
+| `backups` | `list` the backups that the server keeps, or `create` one now. |
 | `providers` | `list`, `add`, `update` and `remove` the providers with whose accounts people log in, such as Google. |
 | `screens` | `list`, `register`, `update` and `revoke` the control room screens, which operators take with their PIN. |
 | `users`, `roles`, `service-accounts`, `tokens` | Who may log in, and what they may do. |

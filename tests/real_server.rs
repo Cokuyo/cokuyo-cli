@@ -1006,3 +1006,80 @@ fn the_views_go_from_one_server_to_another_in_a_file() {
         sleep(Duration::from_millis(100));
     }
 }
+
+/// Everything of a server goes to another, which had something else.
+#[test]
+#[ignore = "it needs a server, in COKUYO_SERVER"]
+fn a_whole_tenant_goes_to_another_server() {
+    const PROTECTED: &str = "a file for the other plant\n";
+    let (north, south) = (Plant::new("tenant-north"), Plant::new("tenant-south"));
+    let (ana, bea) = (Person::new("ana-tenant"), Person::new("bea-tenant"));
+    let log_in = |person: &Person, plant: &Plant, password: &str| {
+        let address = plant.address();
+        let login = ["login", &address, "--email", "ana@example.com"];
+        let more = ["--key", &plant.key, "--password-stdin", "--no-keychain"];
+        person.run_with(&[&login[..], &more[..]].concat(), password)
+    };
+    log_in(&ana, &north, PASSWORD).says("Logged in");
+    log_in(&bea, &south, PASSWORD).says("Logged in");
+    ana.run_with(&["namespace", "apply", "-"], OVEN)
+        .says("Created");
+    ana.run_with(&["views", "apply", "-"], OVENS)
+        .says("is created");
+    ana.run(&["values", "write", "/oven/heat", "71.5"]).says("");
+    let folder = std::env::temp_dir().join(format!("cokuyo-tenant-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("created");
+    let file = folder.join("north.cokuyo").display().to_string();
+    let with = ["--password-stdin"];
+    let export = [&["tenant", "export", &file][..], &with].concat();
+    ana.run_with(&export, "short\n").fails("12 characters");
+    ana.run_with(&export, PROTECTED).says("Written to");
+
+    bea.run_with(&["namespace", "apply", "-"], "south: {type: float}")
+        .says("Created");
+    bea.run(&["backups", "list"])
+        .says("Nobody said that the key");
+    bea.run(&["backups", "create"]).says("asked for");
+    let import = [&["tenant", "import", &file][..], &with].concat();
+    bea.run_with(&import, PROTECTED).fails("add --yes");
+    let import = [&import[..], &["--yes"]].concat();
+    bea.run_with(&import, "it is another password\n")
+        .fails("password");
+    let whole = std::fs::read(&file).expect("read");
+    let cut = folder.join("cut.cokuyo").display().to_string();
+    std::fs::write(&cut, &whole[..whole.len() - 1]).expect("written");
+    let of_cut = ["tenant", "import", &cut, "--password-stdin", "--yes"];
+    bea.run_with(&of_cut, PROTECTED).fails("not whole");
+    bea.run(&["values", "read", "/south"]).says("/south");
+    bea.run_with(&import, PROTECTED).says("What it had before");
+
+    // It starts again by itself, with what the other one had.
+    let since = Instant::now();
+    loop {
+        sleep(Duration::from_millis(200));
+        let logged_in = log_in(&bea, &south, PASSWORD);
+        if format!("{logged_in:?}").contains("Logged in")
+            && bea
+                .run(&["values", "read", "/oven/heat"])
+                .out
+                .contains("71.5")
+        {
+            break;
+        }
+        assert!(since.elapsed() < PATIENCE, "{logged_in:?}");
+    }
+    bea.run(&["views", "list"]).says("Ovens");
+    let gone = bea.run(&["values", "read", "/south"]);
+    assert!(gone.out.contains("no such variable"), "{gone:?}");
+    bea.run(&["backups", "list"]).says("before an import");
+    let audit = ["audit", "--kind", "tenant_imported"];
+    loop {
+        let trail = bea.run(&audit);
+        if trail.out.contains("tenant_imported") {
+            break;
+        }
+        assert!(since.elapsed() < PATIENCE, "{trail:?}, {:?}", bea.run(&["audit"]));
+        sleep(Duration::from_millis(100));
+    }
+    std::fs::remove_dir_all(&folder).expect("removed");
+}

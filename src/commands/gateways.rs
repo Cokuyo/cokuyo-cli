@@ -156,7 +156,7 @@ fn size(text: &str) -> std::result::Result<u64, String> {
 }
 
 /// A number of bytes, for people.
-fn bytes(bytes: u64) -> String {
+pub(super) fn bytes(bytes: u64) -> String {
     let fits = UNITS.iter().find(|(_, unit)| bytes >= *unit);
     let (name, unit) = fits.copied().unwrap_or(("MB", 1_000_000));
     let tenths = bytes / (unit / 10);

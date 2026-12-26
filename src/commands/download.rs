@@ -50,7 +50,7 @@ async fn write(mut from: HistoryFile, to: &mut impl Write) -> Result<()> {
 }
 
 /// Writes a file next to its place, and moves it there only once it is whole.
-async fn save(from: HistoryFile, file: &Path) -> Result<()> {
+pub(crate) async fn save(from: HistoryFile, file: &Path) -> Result<()> {
     let wrong = |error| Failure::new(format_args!("{}: {error}", file.display()));
     let mut partial = OsString::from(file);
     partial.push(".part");

@@ -1,4 +1,8 @@
-//! `tenant`: the settings of the whole tenant.
+//! `tenant`: the settings of the whole tenant, and taking it from one server to another.
+
+mod moving;
+
+use std::path::PathBuf;
 
 use clap::Subcommand;
 use cokuyo::Client;
@@ -15,6 +19,28 @@ pub(crate) enum Command {
     Settings {
         #[command(subcommand)]
         command: Option<Settings>,
+    },
+    /// Take everything that the server has away in one file: variables, history, views,
+    /// integrations, users and gateways.
+    Export {
+        /// The file to write, such as plant.cokuyo.
+        file: PathBuf,
+        /// Read the password for the file from the standard input.
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// Put a file that was exported in the place of everything that the server has.
+    ///
+    /// The server makes a backup first, and starts again at the end.
+    Import {
+        /// The file to read.
+        file: PathBuf,
+        /// Read the password of the file from the standard input.
+        #[arg(long)]
+        password_stdin: bool,
+        /// Do not ask for confirmation.
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -38,7 +64,18 @@ pub(crate) enum Settings {
 }
 
 pub(crate) async fn run(command: Command, client: &Client, output: &Output) -> Result<()> {
-    let Command::Settings { command } = command;
+    let command = match command {
+        Command::Settings { command } => command,
+        Command::Export {
+            file,
+            password_stdin,
+        } => return moving::export(client, &file, password_stdin).await,
+        Command::Import {
+            file,
+            password_stdin,
+            yes,
+        } => return moving::import(client, output, &file, password_stdin, yes).await,
+    };
     match command.unwrap_or(Settings::List) {
         Settings::List => {
             let request = GetTenantSettingsRequest {};

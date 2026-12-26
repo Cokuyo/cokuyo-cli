@@ -3,6 +3,7 @@
 mod accounts;
 mod alarms;
 mod audit;
+mod backups;
 mod context;
 mod definitions;
 mod download;
@@ -122,9 +123,12 @@ enum Command {
     /// The images and the symbols that the views show.
     #[command(subcommand)]
     Graphics(graphics::Command),
-    /// The settings of the whole tenant.
+    /// The settings of the whole tenant, and taking it from one server to another.
     #[command(subcommand)]
     Tenant(tenant::Command),
+    /// The backups that the server keeps.
+    #[command(subcommand)]
+    Backups(backups::Command),
     /// The people who log in.
     #[command(subcommand)]
     Users(users::Command),
@@ -187,6 +191,7 @@ async fn ask(command: Command, who: &Who, client: &Client, output: &Output) -> R
         Command::Views(command) => views::run(command, client, output).await,
         Command::Graphics(command) => graphics::run(command, client, output).await,
         Command::Tenant(command) => tenant::run(command, client, output).await,
+        Command::Backups(command) => backups::run(command, client, output).await,
         Command::Users(command) => users::run(command, client, output).await,
         Command::Providers(command) => providers::run(command, client, output).await,
         Command::Screens(command) => screens::run(command, client, output).await,
