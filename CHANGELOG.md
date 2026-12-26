@@ -8,6 +8,8 @@
   `users remove-second-factor` is for whoever lost it.
 - `providers`: `list`, `add`, `update` and `remove` the providers with whose accounts people can
   log in, such as Google or Microsoft.
+- `screens`: `list`, `register`, `update` and `revoke` the control room screens, which stay on
+  without anybody logged in, and which operators take with their PIN.
 - `namespace find`: the variables with some words or in some state, such as those with a bad
   value, in the order that is asked for, with what they have.
 - `namespace apply --check`: what a file would create and change, without doing it.

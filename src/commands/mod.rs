@@ -19,6 +19,7 @@ mod notifiers;
 mod profiles;
 mod providers;
 mod roles;
+mod screens;
 mod service_accounts;
 mod status;
 mod tenant;
@@ -130,6 +131,9 @@ enum Command {
     /// The providers with whose accounts people can log in, such as Google or Microsoft.
     #[command(subcommand)]
     Providers(providers::Command),
+    /// The control room screens, which operators take with their PIN.
+    #[command(subcommand)]
+    Screens(screens::Command),
     /// The roles, which say what each account may do.
     #[command(subcommand)]
     Roles(roles::Command),
@@ -185,6 +189,7 @@ async fn ask(command: Command, who: &Who, client: &Client, output: &Output) -> R
         Command::Tenant(command) => tenant::run(command, client, output).await,
         Command::Users(command) => users::run(command, client, output).await,
         Command::Providers(command) => providers::run(command, client, output).await,
+        Command::Screens(command) => screens::run(command, client, output).await,
         Command::Roles(command) => roles::run(command, client, output).await,
         Command::ServiceAccounts(command) => service_accounts::run(command, client, output).await,
         Command::Tokens(command) => tokens::run(command, client, output).await,

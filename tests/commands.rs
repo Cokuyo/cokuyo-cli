@@ -346,6 +346,56 @@ async fn a_provider_is_managed_without_showing_its_secret() {
     person.run(&remove).gives("The provider Google is removed.");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_control_room_screen_is_registered_and_revoked() {
+    const CREATE: &str = "POST /api/v1/screens";
+    const UPDATE: &str = "PATCH /api/v1/screens/9";
+    let server = Server::start(|what, _| match what {
+        "GET /api/v1/screens" => {
+            let viewer = api::RoleRef {
+                role: Some(api::role_ref::Role::BuiltIn(
+                    api::BuiltInRole::Viewer.into(),
+                )),
+            };
+            let screen = |id, name: &str, idle_ms| api::Screen {
+                id,
+                name: name.to_owned(),
+                roles: vec![viewer],
+                idle_ms,
+                revision: 4,
+                ..Default::default()
+            };
+            let answer = api::ListScreensResponse {
+                screens: vec![screen(9, "Pumps", None), screen(10, "Oven", Some(600_000))],
+                ..Default::default()
+            };
+            Ok(answer.encode_to_vec())
+        }
+        CREATE | UPDATE | "GET /api/v1/roles" | "DELETE /api/v1/screens/9" => Ok(Vec::new()),
+        _ => not_asked(what),
+    })
+    .await;
+    let person = server.log_in("screens");
+    person.run(&["screens", "list"]).gives(
+        "ID  NAME   ROLES   WITHOUT USE\n\
+         9   Pumps  viewer  settings\n\
+         10  Oven   viewer  10m",
+    );
+    let register = ["screens", "register", "K7QF-29XM", "--name", "Mill"];
+    let register = [&register[..], &["--role", "viewer", "--idle", "5m"]].concat();
+    person.run(&register).says("Mill is registered.");
+    let asked = server.asked::<api::RegisterScreenRequest>(CREATE);
+    assert_eq!(asked[0].code, "K7QF-29XM");
+    assert_eq!(asked[0].idle_ms, Some(300_000));
+    let update = ["screens", "update", "Pumps", "--idle", "settings"];
+    person.run(&update).gives("Changed.");
+    let asked = server.asked::<api::UpdateScreenRequest>(UPDATE);
+    assert_eq!((asked[0].idle_ms, asked[0].revision), (Some(0), Some(4)));
+    assert!(asked[0].roles.is_none());
+    let revoke = ["screens", "revoke", "9", "--yes"];
+    person.run(&revoke).gives("Pumps is revoked.");
+}
+
 /// Each refresh token works only once, and here no access token lasts, so every
 /// command needs another.
 #[tokio::test(flavor = "multi_thread")]

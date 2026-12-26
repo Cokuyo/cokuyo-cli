@@ -51,6 +51,7 @@ cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
 | `graphics` | The images and the symbols that the views show: `list` them, `add` files, `replace` the file of one, `download` it, `rename` and `remove` them, `export` them to a folder and `apply` it. |
 | `tenant settings` | Show the settings, `set` them and `reset` them. |
 | `providers` | `list`, `add`, `update` and `remove` the providers with whose accounts people log in, such as Google. |
+| `screens` | `list`, `register`, `update` and `revoke` the control room screens, which operators take with their PIN. |
 | `users`, `roles`, `service-accounts`, `tokens` | Who may log in, and what they may do. |
 
 What removes something asks first. A script answers with `--yes`.
