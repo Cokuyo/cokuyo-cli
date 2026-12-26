@@ -215,7 +215,8 @@ async fn status(client: &Client, output: &Output) -> Result<()> {
     Ok(())
 }
 
-fn size(bytes: u64) -> String {
+/// A number of bytes, for people.
+pub(super) fn size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["kB", "MB", "GB", "TB"];
     let mut whole = bytes;
     let mut shown = format!("{bytes} bytes");

@@ -7,7 +7,7 @@ use cokuyo::Client;
 use cokuyo::api::{BackupKind, CreateBackupRequest, ListBackupsRequest, ListBackupsResponse};
 use tokio::time::sleep;
 
-use super::gateways::bytes;
+use super::history::size;
 use crate::error::{Failure, Result};
 use crate::output::{Output, name_of, note, table, time};
 
@@ -67,7 +67,7 @@ fn show(answer: &ListBackupsResponse) -> String {
             backup.name.clone(),
             time(backup.made_us),
             kind,
-            bytes(backup.size),
+            size(backup.size),
         ]
     });
     table(
