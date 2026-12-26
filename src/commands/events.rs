@@ -303,6 +303,7 @@ fn details(event: &api::Event, zone: &TimeZone) -> String {
         }
         details.push(why);
         details.extend(fields(&read(&event.after), zone));
+        details.extend(sign_on(&read(&event.details)));
     } else {
         details.extend(change(&event.before, &event.after));
     }
@@ -327,6 +328,19 @@ fn details(event: &api::Event, zone: &TimeZone) -> String {
         details.extend(fields(&rest, zone));
     }
     details.join("; ")
+}
+
+/// The provider with whose account somebody tried to log in, and why they could not.
+fn sign_on(details: &Value) -> Vec<String> {
+    let Some(provider) = details["provider"]["name"].as_str() else {
+        return Vec::new();
+    };
+    let reason = details["reason"].as_str().map(|name| name_of(name, ""));
+    let message = details["message"].as_str().map(str::to_owned);
+    [Some(format!("provider: {provider}")), reason, message]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 fn read(json: &str) -> Value {

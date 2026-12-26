@@ -298,9 +298,22 @@ When a computer breaks, `cokuyo gateways new-code north` lets another one take i
 
 ## Logging in
 
-- **The password** is asked in the terminal, or read from the standard input with
-  `--password-stdin`. It is never an option, which the other users of the machine
-  would see.
+```sh
+cokuyo login https://planta-norte
+```
+
+- **With the browser.** It opens the page of the server, where you log in as always, also with
+  your second factor or with the account of a provider such as Google, and let the command in.
+  The server asks every time, also when you were logged in already. Look at the computer and the
+  time that the page shows, and allow only what you have just asked for.
+- **Without a browser there**, as in a server that you reach by SSH or with `--no-browser`, it
+  shows the address of the page. Open it on another computer or phone, and write in the terminal
+  the code that it gives you.
+- **With the password**, in the terminal: write your email where it asks for the code, or give it
+  with `--email`. A script reads the password from the standard input with `--password-stdin`. It
+  is never an option, which the other users of the machine would see.
+- **Its session is its own.** It goes on when you log out in the browser, and ends with
+  `cokuyo logout` or after 30 days without using it.
 - **The session** is kept in the keychain of the operating system. Where there is
   none, or with `--no-keychain`, it is kept in a file that only you can read, and
   the login says so.

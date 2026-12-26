@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0
+
+- `login` opens the browser, where the person logs in as always, also with the account of a
+  provider such as Google, and lets the command in. Where there is no browser, or with
+  `--no-browser`, it shows the address of the page for another computer or phone, and asks for the
+  code that it gives. `--email` logs in with the password in the terminal, as before. A server
+  that is older than this asks for the email and the password too.
+- `providers update --client-id`: the other id that a provider gave to the server. The linked
+  accounts stay.
+- `events` says with which provider somebody could not log in, and why.
+
 ## 0.6.0
 
 - Packages for Debian and Red Hat, archives for Linux and macOS, and a formula of Homebrew.

@@ -38,6 +38,10 @@ pub(crate) enum Command {
         /// Its new name.
         #[arg(long)]
         name: Option<String>,
+        /// The other id that it gave to this server. The linked accounts stay, but with
+        /// Microsoft each person must link theirs again.
+        #[arg(long, value_name = "ID")]
+        client_id: Option<String>,
         /// Give it another secret, which is asked.
         #[arg(long)]
         secret: bool,
@@ -89,12 +93,14 @@ pub(crate) async fn run(command: Command, client: &Client, output: &Output) -> R
         Command::Update {
             provider,
             name,
+            client_id,
             secret,
             secret_stdin,
             active,
         } => {
             let found = find(client, &provider).await?;
-            if name.is_none() && active.is_none() && !secret && !secret_stdin {
+            let is_same = name.is_none() && client_id.is_none() && active.is_none();
+            if is_same && !secret && !secret_stdin {
                 return Err(Failure::new("say what to change"));
             }
             let secret = (secret || secret_stdin)
@@ -104,6 +110,7 @@ pub(crate) async fn run(command: Command, client: &Client, output: &Output) -> R
                 id: found.id,
                 revision: Some(found.revision),
                 name,
+                client_id,
                 client_secret: secret,
                 active,
             };

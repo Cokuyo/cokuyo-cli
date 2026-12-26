@@ -387,7 +387,10 @@ fn details(point: &IntegrationPoint, profiles: &[ConversionProfile]) -> String {
 }
 
 async fn plugins(id: Option<String>, client: &Client, output: &Output) -> Result<()> {
-    let answer = client.api().list_plugins(ListPluginsRequest {}).await?;
+    let answer = client
+        .api()
+        .list_plugins(ListPluginsRequest::default())
+        .await?;
     let kinds = [
         ("driver", &answer.drivers),
         ("transform", &answer.transforms),

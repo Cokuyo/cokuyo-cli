@@ -9,6 +9,8 @@ MIT license.
 src/main.rs        the exit code, and Ctrl+C
 src/commands/      one module for each group of commands; mod.rs lists them
                    definitions.rs is the YAML file of integrations and profiles
+                   login/ is logging in: web.rs with a browser, way_back.rs where the browser
+                   comes back to, trust.rs which servers are trusted
 src/connect.rs     who asks: the person of a context, or a program with its token
 src/contexts.rs    the file with the contexts
 src/sessions.rs    the keychain, or a file, where the session of each one is
@@ -27,6 +29,8 @@ tests/real_server.rs   the program against a real one, only when it is asked for
 - The result goes to the standard output, and what is said to a person to the
   standard error. The JSON is that of the REST API.
 - What removes something asks first, and takes `--yes`.
+- The port where a browser comes back to is only of this computer, takes only the request that
+  the command made, and sends the browser only to the server.
 - A password or a token is never an option of a command.
 - Names and values come from other people and devices: a table never shows their
   control characters as they are.
