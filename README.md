@@ -47,6 +47,7 @@ cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
 | `gateways` | The plant gateways: `add` one and get the command for its computer, `list` and `show` them, get a `new-code` to replace the computer, `update` them to the version of the server, `edit` and `remove` them. |
 | `profiles` | `list` and `remove` the conversion profiles. |
 | `views` | What the operators see of the plant: `list` the views, also only those `--using` a variable or a folder, `export` them as YAML and `apply` it, `rename` and `remove` them. `views entry` is the one that each role sees first. |
+| `graphics` | The images and the symbols that the views show: `list` them, `add` files, `replace` the file of one, `download` it, `rename` and `remove` them, `export` them to a folder and `apply` it. |
 | `tenant settings` | Show the settings, `set` them and `reset` them. |
 | `users`, `roles`, `service-accounts`, `tokens` | Who may log in, and what they may do. |
 
@@ -154,7 +155,37 @@ views:
 
 The variables go by their paths, which must be in the server where the file is applied. The
 elements go from back to front, and only those that a connector is joined to need an `id`.
-`apply` removes no view, and the operators see each change at once.
+`apply` removes no view, and the operators see each change at once. With `still: true`, nothing
+moves in a view, such as a fan that turns.
+
+## The images and the symbols
+
+```sh
+cokuyo graphics add hopper.svg photo.jpg
+cokuyo graphics export plant-graphics
+cokuyo graphics apply plant-graphics/graphics.yaml
+```
+
+They are SVG, PNG, JPEG or WebP, up to 5 MB each. A symbol is an SVG of up to 1 MB whose parts do
+something with the values. The web app has an editor for that, and in a file it is so:
+
+```yaml
+graphics:
+  Hopper:
+    file: hopper.svg
+    symbol:
+      data:
+        - {key: weight, name: Weight, kinds: [int, float]}
+        - {key: running, name: Running, kinds: [bool]}
+      actions:
+        - {part: level, datum: weight, fill: {empty_at: 0, full_at: 500}}
+        - {part: label, datum: weight, write: {decimals: 1}}
+        - {part: motor, datum: running, color: {cases: [{is: true, color: full}]}}
+```
+
+A part has the name that somebody gave it in the drawing program. What it does is one of `color`,
+`fill`, `turn`, `spin`, `move`, `show` and `write`. Apply the images and the symbols before the
+views that show them, which name them with `graphic`.
 
 ## What happened
 

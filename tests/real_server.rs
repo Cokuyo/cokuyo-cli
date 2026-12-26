@@ -934,6 +934,43 @@ fn the_views_go_from_one_server_to_another_in_a_file() {
     ana.run(&["views", "list", "--leading-to", "Ovens"])
         .says("1920 x 1080");
 
+    let folder = std::env::temp_dir().join(format!("cokuyo-graphics-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("created");
+    let at = |file: &str| folder.join(file).display().to_string();
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><script/>\
+               <rect id='level'/></svg>";
+    std::fs::write(at("Hopper.svg"), svg).expect("written");
+    ana.run(&["graphics", "list"])
+        .says("There are no images or symbols.");
+    ana.run(&["graphics", "add", &at("Hopper.svg")])
+        .gives("Hopper is added.");
+    let yaml = "graphics: {Hopper: {file: Hopper.svg, symbol: {data: [{key: a, name: A, kinds: \
+                [int]}], actions: [{part: level, datum: a, fill: {empty_at: 0, full_at: 9}}]}}}";
+    std::fs::write(at("one.yaml"), yaml).expect("written");
+    ana.run(&["graphics", "apply", &at("one.yaml")])
+        .gives("Hopper is changed.");
+    ana.run(&["graphics", "apply", &at("one.yaml")])
+        .gives("Hopper is already so.");
+    ana.run(&["graphics", "export", &at("all")]).says("");
+    ana.run(&["graphics", "apply", &at("all/graphics.yaml")])
+        .gives("Hopper is already so.");
+    ana.run(&["graphics", "list"]).says("symbol");
+    let showing = "views: {Yard: {elements: [{type: symbol, at: [0, 0], size: [9, 9], \
+                   graphic: Hopper, variables: {a: /oven/heat}}]}}";
+    ana.run_with(&apply, &showing.replace("Hopper", "Tower"))
+        .fails("there is no image or symbol Tower");
+    ana.run_with(&apply, showing)
+        .gives("The view Yard is created.");
+    ana.run(&["views", "export", "Yard"])
+        .says("graphic: Hopper");
+    ana.run(&["views", "list", "--showing", "Hopper"])
+        .says("Yard");
+    ana.run(&["graphics", "remove", "Hopper", "--yes"])
+        .gives("Hopper is removed.");
+    ana.run(&["views", "remove", "Yard", "--yes"])
+        .gives("The view Yard is removed.");
+    std::fs::remove_dir_all(&folder).expect("removed");
+
     ana.run(&["views", "entry", "set", "Ovens", "--role", "operator"])
         .gives("The first view is now Ovens.");
     ana.run(&["views", "entry", "set", "Plant"])

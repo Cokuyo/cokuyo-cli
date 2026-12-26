@@ -8,6 +8,7 @@ mod definitions;
 mod download;
 mod events;
 mod gateways;
+mod graphics;
 mod history;
 mod integrations;
 mod login;
@@ -112,6 +113,9 @@ enum Command {
     /// can go from one server to another in a file.
     #[command(subcommand)]
     Views(views::Command),
+    /// The images and the symbols that the views show.
+    #[command(subcommand)]
+    Graphics(graphics::Command),
     /// The settings of the whole tenant.
     #[command(subcommand)]
     Tenant(tenant::Command),
@@ -168,6 +172,7 @@ async fn ask(command: Command, who: &Who, client: &Client, output: &Output) -> R
         Command::Gateways(command) => gateways::run(command, who, client, output).await,
         Command::Profiles(command) => profiles::run(command, client, output).await,
         Command::Views(command) => views::run(command, client, output).await,
+        Command::Graphics(command) => graphics::run(command, client, output).await,
         Command::Tenant(command) => tenant::run(command, client, output).await,
         Command::Users(command) => users::run(command, client, output).await,
         Command::Roles(command) => roles::run(command, client, output).await,

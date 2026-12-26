@@ -13,9 +13,10 @@ use cokuyo::api::{
     variable_ref,
 };
 use cokuyo::{Client, Error};
-use file::{Drawing, Drawn, variables_of};
+use file::{Drawing, Drawn, Known, variables_of};
 
 use crate::ask;
+use crate::commands::graphics;
 use crate::commands::integrations::{named, read_yaml};
 use crate::commands::namespace::{folder_at, located, variables_at};
 use crate::error::{Failure, Result};
@@ -31,6 +32,9 @@ pub(crate) enum Command {
         /// Only those that lead to this view, by its name or its id.
         #[arg(long, value_name = "VIEW", conflicts_with = "using")]
         leading_to: Option<String>,
+        /// Only those that show this image or symbol, by its name or its id.
+        #[arg(long, value_name = "GRAPHIC", conflicts_with_all = ["using", "leading_to"])]
+        showing: Option<String>,
     },
     /// Create the views that a YAML file has and the tenant does not, and change the rest
     /// to be as it says. It removes nothing.
@@ -74,8 +78,16 @@ pub(crate) enum Command {
 
 pub(crate) async fn run(command: Command, client: &Client, output: &Output) -> Result<()> {
     match command {
-        Command::List { using, leading_to } => {
-            list(using.as_deref(), leading_to.as_deref(), client, output).await
+        Command::List {
+            using,
+            leading_to,
+            showing,
+        } => {
+            let mut request = asked(using.as_deref(), leading_to.as_deref(), client).await?;
+            if let Some(graphic) = showing {
+                request.graphic = Some(graphics::one(client, &graphic).await?.id);
+            }
+            list(request, client, output).await
         }
         Command::Apply { file } => apply(&file, client, output).await,
         Command::Export { views, file } => export(&views, file.as_deref(), client, output).await,
@@ -127,12 +139,11 @@ fn find_in<'a>(views: &'a [ViewSummary], name: &str) -> Result<&'a ViewSummary> 
     found.ok_or_else(|| Failure::new(format_args!("there is no view {name}")))
 }
 
-async fn list(
+async fn asked(
     using: Option<&str>,
     leading_to: Option<&str>,
     client: &Client,
-    output: &Output,
-) -> Result<()> {
+) -> Result<ListViewsRequest> {
     let mut request = ListViewsRequest::default();
     if let Some(path) = using {
         let found = variables_at(client, &[path.to_owned()]).await?;
@@ -147,6 +158,11 @@ async fn list(
     if let Some(view) = leading_to {
         request.view = Some(find_in(&all(client).await?.views, view)?.id);
     }
+    Ok(request)
+}
+
+async fn list(request: ListViewsRequest, client: &Client, output: &Output) -> Result<()> {
+    let is_all = request == ListViewsRequest::default();
     let answer = those(client, request).await?;
     output.show(&answer, || {
         let rows = answer.views.iter().map(|view| {
@@ -160,9 +176,10 @@ async fn list(
             };
             [view.id.to_string(), view.name.clone(), size, at, change.by]
         });
-        let nothing = match (using, leading_to) {
-            (None, None) => "There are no views.",
-            _ => "No view uses it.",
+        let nothing = if is_all {
+            "There are no views."
+        } else {
+            "No view uses it."
         };
         table(["ID", "NAME", "SIZE", "LAST CHANGE", "BY"], rows, nothing)
     })
@@ -203,13 +220,19 @@ fn names_of(views: &[ViewSummary]) -> HashMap<u64, String> {
 async fn apply(file: &Path, client: &Client, output: &Output) -> Result<()> {
     let wanted: Drawn = read_yaml(file)?;
     let known = all(client).await?.views;
-    let mut views: HashMap<_, _> = known.iter().map(|one| (one.name.clone(), one.id)).collect();
-    let paths = ids_at(client, &wanted).await?;
+    let graphics = graphics::names(client).await?;
+    let mut ids = Known {
+        paths: ids_at(client, &wanted).await?,
+        views: known.iter().map(|one| (one.name.clone(), one.id)).collect(),
+        graphics: { graphics.iter() }
+            .map(|(id, name)| (name.clone(), *id))
+            .collect(),
+    };
     for (name, drawing) in &wanted.views {
         let wrong = |failure| Failure::new(format_args!("view {name}: {failure}"));
-        drawing.to_api(&paths, &views).map_err(wrong)?;
+        drawing.to_api(&ids).map_err(wrong)?;
         let mut leads = drawing.views();
-        let is_there = |name: &str| views.contains_key(name) || wanted.views.contains_key(name);
+        let is_there = |name: &str| ids.views.contains_key(name) || wanted.views.contains_key(name);
         if let Some(missing) = leads.find(|name| !is_there(name)) {
             return Err(wrong(Failure::new(format_args!(
                 "there is no view {missing}"
@@ -224,25 +247,30 @@ async fn apply(file: &Path, client: &Client, output: &Output) -> Result<()> {
     {
         current.push(whole(client, one.id).await?);
     }
-    let (names, now) = (names_of(&known), paths_of(client, &current).await?);
+    let names = Known {
+        paths: paths_of(client, &current).await?,
+        views: names_of(&known),
+        graphics,
+    };
 
     // Two views may lead to each other, so the new ones are created before what leads to them.
     let mut created = HashMap::new();
     for (name, drawing) in &wanted.views {
-        if views.contains_key(name) {
+        if ids.views.contains_key(name) {
             continue;
         }
         let request = api::CreateViewRequest {
             name: name.clone(),
             width: Some(drawing.size.0[0]),
             height: Some(drawing.size.0[1]),
-            elements: drawing.to_api(&paths, &views)?,
+            is_still: drawing.still,
+            elements: drawing.to_api(&ids)?,
         };
-        let is_whole = drawing.views().all(|name| views.contains_key(name));
+        let is_whole = drawing.views().all(|name| ids.views.contains_key(name));
         let answer = client.api().create_view(request).await;
         let answer = answer.map_err(|error| wrong(name, drawing, error))?;
         let view = answer.view.clone().unwrap_or_default();
-        views.insert(name.clone(), view.id);
+        ids.views.insert(name.clone(), view.id);
         created.insert(name, (view.revision, is_whole));
         output.line(&answer, || format!("The view {name} is created."))?;
     }
@@ -256,7 +284,7 @@ async fn apply(file: &Path, client: &Client, output: &Output) -> Result<()> {
             let Some(view) = current.iter().find(|one| one.name == *name) else {
                 continue;
             };
-            if Drawing::of(view, &now, &names)? == drawing.clone().simplest() {
+            if Drawing::of(view, &names)? == drawing.clone().simplest() {
                 let view = Some(view.clone());
                 let answer = api::UpdateViewResponse { view };
                 output.line(&answer, || format!("The view {name} is already so."))?;
@@ -265,13 +293,14 @@ async fn apply(file: &Path, client: &Client, output: &Output) -> Result<()> {
             view.revision
         };
         let request = api::UpdateViewRequest {
-            id: views.get(name).copied().unwrap_or_default(),
+            id: ids.views.get(name).copied().unwrap_or_default(),
             revision: Some(revision),
             name: None,
             width: Some(drawing.size.0[0]),
             height: Some(drawing.size.0[1]),
+            is_still: Some(drawing.still),
             elements: Some(ViewElements {
-                elements: drawing.to_api(&paths, &views)?,
+                elements: drawing.to_api(&ids)?,
             }),
         };
         let answer = client.api().update_view(request).await;
@@ -331,16 +360,20 @@ async fn export(
     for one in found {
         views.push(whole(client, one.id).await?);
     }
-    let (names, paths) = (names_of(&known), paths_of(client, &views).await?);
+    let names = Known {
+        paths: paths_of(client, &views).await?,
+        views: names_of(&known),
+        graphics: graphics::names(client).await?,
+    };
     let mut drawn = Drawn::default();
     for view in &views {
-        if variables_of(view).any(|id| !paths.contains_key(&id)) {
+        if variables_of(view).any(|id| !names.paths.contains_key(&id)) {
             note(format_args!(
                 "{} has variables that were removed or that you may not see. They have their id.",
                 view.name
             ));
         }
-        let drawing = Drawing::of(view, &paths, &names)?;
+        let drawing = Drawing::of(view, &names)?;
         drawn.views.insert(view.name.clone(), drawing);
     }
     if let Some(file) = file {
