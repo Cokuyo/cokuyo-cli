@@ -310,6 +310,7 @@ async fn a_guest_gets_an_email_or_a_link() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_provider_is_managed_without_showing_its_secret() {
     const CREATE: &str = "POST /api/v1/providers";
+    const UPDATE: &str = "PATCH /api/v1/providers/5";
     let server = Server::start(|what, _| match what {
         "GET /api/v1/providers" => {
             let provider = api::Provider {
@@ -326,7 +327,7 @@ async fn a_provider_is_managed_without_showing_its_secret() {
             };
             Ok(answer.encode_to_vec())
         }
-        CREATE | "PATCH /api/v1/providers/5" | "DELETE /api/v1/providers/5" => Ok(Vec::new()),
+        CREATE | UPDATE | "DELETE /api/v1/providers/5" => Ok(Vec::new()),
         _ => not_asked(what),
     })
     .await;
@@ -345,6 +346,11 @@ async fn a_provider_is_managed_without_showing_its_secret() {
     assert_eq!(asked[0].client_secret, "a secret");
     let off = ["providers", "update", "Google", "--active", "false"];
     person.run(&off).gives("Changed.");
+    let other = ["providers", "update", "Google", "--client-id", "other"];
+    person.run(&other).gives("Changed.");
+    let asked = server.asked::<api::UpdateProviderRequest>(UPDATE);
+    assert_eq!(asked[0].client_id, None);
+    assert_eq!(asked[1].client_id.as_deref(), Some("other"));
     let remove = ["providers", "remove", "5", "--yes"];
     person.run(&remove).gives("The provider Google is removed.");
 }
@@ -788,6 +794,7 @@ fn write_of(number: u64) -> api::Event {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn who_did_what_is_shown() {
+    const REFUSED: &str = r#"{"provider":{"id":4,"name":"Google"},"reason":"provider_not_linked"}"#;
     let server = Server::start(|what, _| {
         if what == "GET /api/v1/users" {
             let users = vec![user(4, "Ana", Which::Custom(1))];
@@ -807,6 +814,7 @@ async fn who_did_what_is_shown() {
             refused: Some(api::ErrorCode::PermissionDenied.into()),
             times: 3,
             path: String::new(),
+            details: REFUSED.to_owned(),
             after: String::new(),
             before: String::new(),
             ..write_of(1)
@@ -835,7 +843,8 @@ async fn who_did_what_is_shown() {
     said.gives(
         "TIME                     WHO  WHAT   ABOUT         DETAILS\n\
          2026-12-18 00:00:00.000  Ana  write  /north/speed  20.5 -> 21\n\
-         2026-12-18 00:00:00.000  Ana  login                refused: permission denied, 3 times",
+         2026-12-18 00:00:00.000  Ana  login                refused: permission denied, 3 times; \
+         provider: Google; provider not linked",
     );
     said.says("The times are of America/Bogota.");
     let last = |of: &str| {
