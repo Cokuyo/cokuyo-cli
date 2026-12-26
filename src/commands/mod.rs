@@ -17,6 +17,7 @@ mod notification_groups;
 mod notifications;
 mod notifiers;
 mod profiles;
+mod providers;
 mod roles;
 mod service_accounts;
 mod status;
@@ -126,6 +127,9 @@ enum Command {
     /// The people who log in.
     #[command(subcommand)]
     Users(users::Command),
+    /// The providers with whose accounts people can log in, such as Google or Microsoft.
+    #[command(subcommand)]
+    Providers(providers::Command),
     /// The roles, which say what each account may do.
     #[command(subcommand)]
     Roles(roles::Command),
@@ -180,6 +184,7 @@ async fn ask(command: Command, who: &Who, client: &Client, output: &Output) -> R
         Command::Graphics(command) => graphics::run(command, client, output).await,
         Command::Tenant(command) => tenant::run(command, client, output).await,
         Command::Users(command) => users::run(command, client, output).await,
+        Command::Providers(command) => providers::run(command, client, output).await,
         Command::Roles(command) => roles::run(command, client, output).await,
         Command::ServiceAccounts(command) => service_accounts::run(command, client, output).await,
         Command::Tokens(command) => tokens::run(command, client, output).await,

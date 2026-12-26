@@ -2,6 +2,12 @@
 
 ## 0.6.0
 
+- `users create --invite` and `users invite`: the user gets an email to choose how to log in, or
+  you get the link to give them when the server sends no emails.
+- `login` asks for the code of the second factor of whoever has one, or takes it with `--code`.
+  `users remove-second-factor` is for whoever lost it.
+- `providers`: `list`, `add`, `update` and `remove` the providers with whose accounts people can
+  log in, such as Google or Microsoft.
 - `namespace find`: the variables with some words or in some state, such as those with a bad
   value, in the order that is asked for, with what they have.
 - `namespace apply --check`: what a file would create and change, without doing it.

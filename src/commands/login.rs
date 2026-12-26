@@ -2,7 +2,7 @@
 
 use clap::Args;
 
-use cokuyo::{Client, Error, Fingerprint, Login as SdkLogin};
+use cokuyo::{Client, Error, ErrorReason, Fingerprint, Login as SdkLogin};
 
 use crate::ask::{self, Passwords};
 use crate::commands::roles::{FolderPaths, describe, folder_paths};
@@ -30,6 +30,10 @@ pub(crate) struct Login {
     /// password, for when it must be changed.
     #[arg(long)]
     password_stdin: bool,
+    /// The code that your authenticator app shows now, or one of your recovery codes. It is
+    /// asked if it is needed and not given.
+    #[arg(long)]
+    code: Option<String>,
     /// Keep the session in a file that only you can read, and not in the keychain.
     #[arg(long)]
     no_keychain: bool,
@@ -78,7 +82,10 @@ pub(crate) async fn login(login: Login, context: Option<&str>, output: &Output) 
     let kept = Kept::of_login(&home, &name, &address, place);
     let mut passwords = Passwords::new(login.password_stdin)?;
     let password = passwords.current("Password")?;
-    let how = SdkLogin::password(&email, &password).keep_in(kept.clone());
+    let mut how = SdkLogin::password(&email, &password).keep_in(kept.clone());
+    if let Some(code) = &login.code {
+        how = how.code(code);
+    }
     // Another user of the same server has already trusted its key.
     let known = contexts.contexts.iter().find_map(|(name, context)| {
         let key = context.key.as_deref();
@@ -100,7 +107,15 @@ pub(crate) async fn login(login: Login, context: Option<&str>, output: &Output) 
             }
             trust(&address, login.key, now)?;
             key = Some(now);
-            connect(&address, key, how).await?
+            connect(&address, key, how.clone()).await
+        }
+        connected => connected,
+    };
+    let client = match client {
+        Err(Error::Server(error)) if error.reason == Some(ErrorReason::SecondFactorNeeded) => {
+            let question = "The code of your authenticator app, or a recovery code";
+            let code = ask::line(question, "--code")?;
+            connect(&address, key, how.code(code)).await?
         }
         connected => connected?,
     };
@@ -130,6 +145,12 @@ pub(crate) async fn login(login: Login, context: Option<&str>, output: &Output) 
         client.change_password(&password, &new).await?;
     }
     let account = client.account().await?;
+    if account.must_add_second_factor {
+        note(format_args!(
+            "This server asks everybody for a second factor. Add yours in {address}, and then \
+             you can go on here."
+        ));
+    }
     output.show(&account, || {
         let (who, tenant) = (plain(&account.name), plain(&account.tenant_name));
         format!("Logged in to {tenant} as {who}. The context in use is {name}.")
