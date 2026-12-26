@@ -48,16 +48,22 @@ impl Plant {
             running: None,
         };
         let mut init = plant.command();
-        init.args(["init", "server", "--plant-name", "Planta Norte"])
-            .args([
-                "--admin-email",
-                "ana@example.com",
-                "--admin-password-file",
-                "-",
-            ])
-            .args(["--names", "plant.example", "--port", &port.to_string()])
-            .arg("--data-folder")
-            .arg(plant.folder.join("data"));
+        init.args([
+            "init",
+            "server",
+            "--accept-eula",
+            "--plant-name",
+            "Planta Norte",
+        ])
+        .args([
+            "--admin-email",
+            "ana@example.com",
+            "--admin-password-file",
+            "-",
+        ])
+        .args(["--names", "plant.example", "--port", &port.to_string()])
+        .arg("--data-folder")
+        .arg(plant.folder.join("data"));
         let mut init = init
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -158,8 +164,35 @@ north:
   boxes: {type: int}
 ";
     let apply = ["namespace", "apply", "-"];
+    let check = ["namespace", "apply", "-", "--check"];
+    ana.run_with(&check, yaml).gives(
+        "It would create or change 3 folders, create 4 variables and change 0. \
+         Nothing is done yet.\n\
+         create  /north/\n\
+         create  /north/pump1/\n\
+         create  /north/pump1/speed  float up to 3000\n\
+         create  /north/pump2/\n\
+         create  /north/pump2/speed  float up to 3000\n\
+         create  /north/mode  text: auto, manual\n\
+         create  /north/boxes  int",
+    );
     ana.run_with(&apply, yaml)
         .gives("Created or changed 3 folders and 4 variables.");
+    ana.run_with(&check, &yaml.replace("3000", "2500"))
+        .says("create 0 variables and change 2.");
+    ana.run(&["namespace", "find", "PUMP2", "speed"]).gives(
+        "VARIABLE            VALUE  UNIT  QUALITY       TIME\n\
+         /north/pump2/speed         rpm   no value yet",
+    );
+    let bad = [
+        "namespace",
+        "find",
+        "--folder",
+        "/north",
+        "--state",
+        "good,bad",
+    ];
+    ana.run(&bad).gives("There is no such variable.");
     ana.run_with(&apply, yaml)
         .gives("Nothing changed: the tree is already so.");
     ana.run(&["namespace", "show", "/north"]).gives(
@@ -196,6 +229,12 @@ north:
     let data = |position: usize| &read["variables"][position]["current"]["value"]["data"];
     assert_eq!(data(0)["floatValue"], 1200.0);
     assert_eq!(data(1)["intValue"], "-5");
+    let latest = ["--state", "good", "--order", "time", "--descending"];
+    let found = ana.run(&[&["namespace", "find", "speed"], &latest[..]].concat());
+    found.says("/north/pump1/speed  1200   rpm   good");
+    let find = ["namespace", "find", "--folder", "/north", "--limit", "1"];
+    let found = ana.run(&find);
+    assert!(found.err.contains("These are 1 of 3."), "{found:?}");
 
     // The history follows a little later.
     let since = Instant::now();
@@ -444,6 +483,10 @@ fn a_gateway_is_added_and_joins() {
     let more = ["--key", &plant.key, "--password-stdin", "--no-keychain"];
     ana.run_with(&[&login[..], &more[..]].concat(), PASSWORD)
         .says("Logged in");
+    let status = ana.run(&["status"]);
+    status.says("The server is good.");
+    status.says("server/disk_free");
+    status.says(" d\n");
     let add = ["gateways", "add", "north", "--folder", "/north"];
     ana.run(&add).fails("there is no such folder");
     ana.run_with(&["namespace", "apply", "-"], "north: {}\nsouth: {}\n")
@@ -481,7 +524,7 @@ integrations:
     let computer = Computer::new();
     let join = added.out.split("cokuyo-server ").nth(1).expect("a command");
     computer.run(
-        join,
+        &format!("{join} --accept-eula"),
         "This machine is now the gateway north of Planta Norte.",
     );
     let since = Instant::now();
@@ -846,4 +889,207 @@ fn the_alarms_are_told_as_a_file_says() {
         .gives("The group Night is removed.");
     ana.run(&["notifiers", "remove", "Maintenance", "--yes"])
         .gives("The notifier Maintenance is removed.");
+}
+
+const OVENS: &str = "\
+views:
+  Ovens:
+    size: [800, 600]
+    elements:
+      - {id: 1, type: tank, at: [10, 20], size: [100, 200], variables: {level: /oven/heat}}
+      - {type: pipe, from: {element: 1, at: [100, 50]}, to: {at: [400, 70]}}
+      - {type: link, at: [500, 20], size: [90, 30], view: Plant}
+  Plant:
+    elements:
+      - {type: link, at: [0, 0], size: [90, 30], view: Ovens, settings: {text: '12'}}
+";
+
+#[test]
+#[ignore = "it needs a server, in COKUYO_SERVER"]
+fn the_views_go_from_one_server_to_another_in_a_file() {
+    let plant = Plant::new("views");
+    let ana = Person::new("ana-views");
+    let address = plant.address();
+    let login = ["login", &address, "--email", "ana@example.com"];
+    let more = ["--key", &plant.key, "--password-stdin", "--no-keychain"];
+    ana.run_with(&[&login[..], &more[..]].concat(), PASSWORD)
+        .says("Logged in");
+    let apply = ["views", "apply", "-"];
+    ana.run(&["views", "list"]).says("There are no views.");
+    ana.run_with(&apply, OVENS).fails("\n  /oven/heat");
+    ana.run_with(&["namespace", "apply", "-"], OVEN)
+        .says("Created");
+    ana.run_with(&apply, &OVENS.replace("view: Plant", "view: Other"))
+        .fails("view Ovens: there is no view Other");
+    ana.run_with(&apply, &OVENS.replace("element: 1", "element: 5"))
+        .fails("view Ovens: element 2 (pipe)");
+    ana.run(&["views", "list"]).says("There are no views.");
+
+    ana.run_with(&apply, OVENS)
+        .gives("The view Ovens is created.\nThe view Plant is created.");
+    let exported = ana.run(&["views", "export"]);
+    exported.says("level: /oven/heat");
+    exported.says("view: Plant");
+    let same = "The view Ovens is already so.\nThe view Plant is already so.";
+    ana.run_with(&apply, &exported.out).gives(same);
+    ana.run_with(&apply, OVENS).gives(same);
+    let one = ana.run(&["views", "export", "Plant"]);
+    assert!(!one.out.contains("tank"), "{one:?}");
+    ana.run_with(
+        &apply,
+        &one.out.replace("'12'", "Go").replace("\"12\"", "Go"),
+    )
+    .gives("The view Plant is changed.");
+
+    for path in ["/oven/heat", "/oven"] {
+        let using = ana.run(&["views", "list", "--using", path]);
+        using.says("800 x 600");
+        assert!(!using.out.contains("1920"), "{using:?}");
+    }
+    ana.run(&["views", "list", "--using", "/oven/door"])
+        .says("No view uses it.");
+    ana.run(&["views", "list", "--leading-to", "Ovens"])
+        .says("1920 x 1080");
+
+    let folder = std::env::temp_dir().join(format!("cokuyo-graphics-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("created");
+    let at = |file: &str| folder.join(file).display().to_string();
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><script/>\
+               <rect id='level'/></svg>";
+    std::fs::write(at("Hopper.svg"), svg).expect("written");
+    ana.run(&["graphics", "list"])
+        .says("There are no images or symbols.");
+    ana.run(&["graphics", "add", &at("Hopper.svg")])
+        .gives("Hopper is added.");
+    let yaml = "graphics: {Hopper: {file: Hopper.svg, symbol: {data: [{key: a, name: A, kinds: \
+                [int]}], actions: [{part: level, datum: a, fill: {empty_at: 0, full_at: 9}}]}}}";
+    std::fs::write(at("one.yaml"), yaml).expect("written");
+    ana.run(&["graphics", "apply", &at("one.yaml")])
+        .gives("Hopper is changed.");
+    ana.run(&["graphics", "apply", &at("one.yaml")])
+        .gives("Hopper is already so.");
+    ana.run(&["graphics", "export", &at("all")]).says("");
+    ana.run(&["graphics", "apply", &at("all/graphics.yaml")])
+        .gives("Hopper is already so.");
+    ana.run(&["graphics", "list"]).says("symbol");
+    let showing = "views: {Yard: {elements: [{type: symbol, at: [0, 0], size: [9, 9], \
+                   graphic: Hopper, variables: {a: /oven/heat}}]}}";
+    ana.run_with(&apply, &showing.replace("Hopper", "Tower"))
+        .fails("there is no image or symbol Tower");
+    ana.run_with(&apply, showing)
+        .gives("The view Yard is created.");
+    ana.run(&["views", "export", "Yard"])
+        .says("graphic: Hopper");
+    ana.run(&["views", "list", "--showing", "Hopper"])
+        .says("Yard");
+    ana.run(&["graphics", "remove", "Hopper", "--yes"])
+        .gives("Hopper is removed.");
+    ana.run(&["views", "remove", "Yard", "--yes"])
+        .gives("The view Yard is removed.");
+    std::fs::remove_dir_all(&folder).expect("removed");
+
+    ana.run(&["views", "entry", "set", "Ovens", "--role", "operator"])
+        .gives("The first view is now Ovens.");
+    ana.run(&["views", "entry", "set", "Plant"])
+        .gives("The first view is now Plant.");
+    let entry = ana.run(&["views", "entry"]);
+    entry.says("operator              Ovens");
+    entry.says("(everybody else)      Plant");
+    ana.run(&["views", "entry", "clear", "--role", "operator"])
+        .says("no first view");
+
+    ana.run(&["views", "rename", "Ovens", "Hall"])
+        .gives("Renamed.");
+    ana.run(&["views", "remove", "Hall"]).fails("add --yes");
+    ana.run(&["views", "remove", "Hall", "--yes"])
+        .gives("The view Hall is removed.");
+    ana.run(&["namespace", "remove", "/oven", "--yes"])
+        .gives("Removed.");
+    let since = Instant::now();
+    let removed = ["audit", "--kind", "view_removed"];
+    while !ana.run(&removed).out.contains("view Hall") {
+        assert!(since.elapsed() < PATIENCE, "it is not in the audit trail");
+        sleep(Duration::from_millis(100));
+    }
+}
+
+/// Everything of a server goes to another, which had something else.
+#[test]
+#[ignore = "it needs a server, in COKUYO_SERVER"]
+fn a_whole_tenant_goes_to_another_server() {
+    const PROTECTED: &str = "a file for the other plant\n";
+    let (north, south) = (Plant::new("tenant-north"), Plant::new("tenant-south"));
+    let (ana, bea) = (Person::new("ana-tenant"), Person::new("bea-tenant"));
+    let log_in = |person: &Person, plant: &Plant, password: &str| {
+        let address = plant.address();
+        let login = ["login", &address, "--email", "ana@example.com"];
+        let more = ["--key", &plant.key, "--password-stdin", "--no-keychain"];
+        person.run_with(&[&login[..], &more[..]].concat(), password)
+    };
+    log_in(&ana, &north, PASSWORD).says("Logged in");
+    log_in(&bea, &south, PASSWORD).says("Logged in");
+    ana.run_with(&["namespace", "apply", "-"], OVEN)
+        .says("Created");
+    ana.run_with(&["views", "apply", "-"], OVENS)
+        .says("is created");
+    ana.run(&["values", "write", "/oven/heat", "71.5"]).says("");
+    let folder = std::env::temp_dir().join(format!("cokuyo-tenant-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("created");
+    let file = folder.join("north.cokuyo").display().to_string();
+    let with = ["--password-stdin"];
+    let export = [&["tenant", "export", &file][..], &with].concat();
+    ana.run_with(&export, "short\n").fails("12 characters");
+    ana.run_with(&export, PROTECTED).says("Written to");
+
+    bea.run_with(&["namespace", "apply", "-"], "south: {type: float}")
+        .says("Created");
+    bea.run(&["backups", "list"])
+        .says("Nobody said that the key");
+    bea.run(&["backups", "create"]).says("asked for");
+    let import = [&["tenant", "import", &file][..], &with].concat();
+    bea.run_with(&import, PROTECTED).fails("add --yes");
+    let import = [&import[..], &["--yes"]].concat();
+    bea.run_with(&import, "it is another password\n")
+        .fails("password");
+    let whole = std::fs::read(&file).expect("read");
+    let cut = folder.join("cut.cokuyo").display().to_string();
+    std::fs::write(&cut, &whole[..whole.len() - 1]).expect("written");
+    let of_cut = ["tenant", "import", &cut, "--password-stdin", "--yes"];
+    bea.run_with(&of_cut, PROTECTED).fails("not whole");
+    bea.run(&["values", "read", "/south"]).says("/south");
+    bea.run_with(&import, PROTECTED).says("What it had before");
+
+    // It starts again by itself, with what the other one had.
+    let since = Instant::now();
+    loop {
+        sleep(Duration::from_millis(200));
+        let logged_in = log_in(&bea, &south, PASSWORD);
+        if format!("{logged_in:?}").contains("Logged in")
+            && bea
+                .run(&["values", "read", "/oven/heat"])
+                .out
+                .contains("71.5")
+        {
+            break;
+        }
+        assert!(since.elapsed() < PATIENCE, "{logged_in:?}");
+    }
+    bea.run(&["views", "list"]).says("Ovens");
+    let gone = bea.run(&["values", "read", "/south"]);
+    assert!(gone.out.contains("no such variable"), "{gone:?}");
+    bea.run(&["backups", "list"]).says("before an import");
+    let audit = ["audit", "--kind", "tenant_imported"];
+    loop {
+        let trail = bea.run(&audit);
+        if trail.out.contains("tenant_imported") {
+            break;
+        }
+        assert!(
+            since.elapsed() < PATIENCE,
+            "{trail:?}, {:?}",
+            bea.run(&["audit"])
+        );
+        sleep(Duration::from_millis(100));
+    }
+    std::fs::remove_dir_all(&folder).expect("removed");
 }

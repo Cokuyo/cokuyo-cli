@@ -14,6 +14,7 @@ src/contexts.rs    the file with the contexts
 src/sessions.rs    the keychain, or a file, where the session of each one is
 src/ask.rs         what is asked in the terminal
 src/output.rs      tables and JSON
+packaging/         the packages and the formula of Homebrew; package.sh makes them all
 tests/commands.rs      the program against a simulated server
 tests/real_server.rs   the program against a real one, only when it is asked for
 ```
@@ -43,5 +44,6 @@ cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 cargo deny check
+packaging/package.sh <folder>        # on a Mac with Docker; it uploads nothing
 COKUYO_SERVER=/path/to/cokuyo-server cargo test --locked --test real_server -- --ignored
 ```

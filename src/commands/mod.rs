@@ -3,11 +3,13 @@
 mod accounts;
 mod alarms;
 mod audit;
+mod backups;
 mod context;
 mod definitions;
 mod download;
 mod events;
 mod gateways;
+mod graphics;
 mod history;
 mod integrations;
 mod login;
@@ -16,13 +18,17 @@ mod notification_groups;
 mod notifications;
 mod notifiers;
 mod profiles;
+mod providers;
 mod roles;
+mod screens;
 mod service_accounts;
+mod status;
 mod tenant;
 mod tokens;
 mod told;
 mod users;
 mod values;
+mod views;
 
 use clap::{Parser, Subcommand};
 use cokuyo::Client;
@@ -61,6 +67,9 @@ enum Command {
     Logout,
     /// Show who is logged in, where, and what they may do.
     Whoami,
+    /// Show how the server is: its disk, its log, its history, its integrations and its
+    /// gateways. It needs to see all the variables.
+    Status,
     /// Change your password. Your other sessions end.
     Password(login::Password),
     /// The servers where you logged in, and the one in use.
@@ -107,12 +116,28 @@ enum Command {
     /// creates them.
     #[command(subcommand)]
     Profiles(profiles::Command),
-    /// The settings of the whole tenant.
+    /// What the operators see of the plant: its views, which are drawn in the web app and
+    /// can go from one server to another in a file.
+    #[command(subcommand)]
+    Views(views::Command),
+    /// The images and the symbols that the views show.
+    #[command(subcommand)]
+    Graphics(graphics::Command),
+    /// The settings of the whole tenant, and taking it from one server to another.
     #[command(subcommand)]
     Tenant(tenant::Command),
+    /// The backups that the server keeps.
+    #[command(subcommand)]
+    Backups(backups::Command),
     /// The people who log in.
     #[command(subcommand)]
     Users(users::Command),
+    /// The providers with whose accounts people can log in, such as Google or Microsoft.
+    #[command(subcommand)]
+    Providers(providers::Command),
+    /// The control room screens, which operators take with their PIN.
+    #[command(subcommand)]
+    Screens(screens::Command),
     /// The roles, which say what each account may do.
     #[command(subcommand)]
     Roles(roles::Command),
@@ -147,6 +172,7 @@ async fn ask(command: Command, who: &Who, client: &Client, output: &Output) -> R
         Command::Login(_) | Command::Context { .. } => Ok(()),
         Command::Logout => login::logout(client).await,
         Command::Whoami => login::whoami(who, client, output).await,
+        Command::Status => status::run(client, output).await,
         Command::Password(password) => login::password(client, password).await,
         Command::Values(command) => values::run(command, client, output).await,
         Command::History(command) => history::run(command, client, output).await,
@@ -162,8 +188,13 @@ async fn ask(command: Command, who: &Who, client: &Client, output: &Output) -> R
         Command::Integrations(command) => integrations::run(command, client, output).await,
         Command::Gateways(command) => gateways::run(command, who, client, output).await,
         Command::Profiles(command) => profiles::run(command, client, output).await,
+        Command::Views(command) => views::run(command, client, output).await,
+        Command::Graphics(command) => graphics::run(command, client, output).await,
         Command::Tenant(command) => tenant::run(command, client, output).await,
+        Command::Backups(command) => backups::run(command, client, output).await,
         Command::Users(command) => users::run(command, client, output).await,
+        Command::Providers(command) => providers::run(command, client, output).await,
+        Command::Screens(command) => screens::run(command, client, output).await,
         Command::Roles(command) => roles::run(command, client, output).await,
         Command::ServiceAccounts(command) => service_accounts::run(command, client, output).await,
         Command::Tokens(command) => tokens::run(command, client, output).await,

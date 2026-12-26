@@ -20,11 +20,16 @@ anything may change.
 
 ## Installing it
 
-For now it is compiled from its source, with [Rust](https://rustup.rs):
+| System | How |
+| --- | --- |
+| macOS, and Linux with Homebrew | `brew install cokuyo/tap/cokuyo` |
+| Debian, Ubuntu, Raspberry Pi OS | The package `cokuyo-cli`, from the repository of the server or as a `.deb` file |
+| Red Hat, Rocky, Alma, Fedora | The package `cokuyo-cli`, from the repository of the server or as an `.rpm` file |
+| Any other | An archive with the program, or `cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli` with [Rust](https://rustup.rs) |
 
-```sh
-cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
-```
+The packages and the archives are in the
+[releases](https://github.com/Cokuyo/cokuyo-cli/releases). The server does not need it, and it does
+not need the server in the same computer.
 
 ## Commands
 
@@ -34,6 +39,7 @@ cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
 | --- | --- |
 | `login`, `logout`, `whoami`, `password` | Log in to a server, log out, show who is logged in, change your password. |
 | `context` | The servers where you logged in. `context use <name>` goes to another. |
+| `status` | How the server is: its disk, its certificate, its log, its history, its integrations and its gateways. It needs to see all the variables. |
 | `values` | `read`, `write` and `watch` variables. |
 | `history` | Show what variables had in the past, or download it as CSV or Parquet. `history status` tells how the history is. |
 | `events` | Search what happened: alarms, the server itself, and who did what. Or download it as CSV or Parquet. |
@@ -42,11 +48,17 @@ cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
 | `notifiers` | What they are told through: `list` and `show` them, `test` one, `rename` and `remove` them. |
 | `notification-groups` | `list`, `rename` and `remove` the groups of users who are told together. |
 | `audit` | Only who did what: writes, changes of the configuration and logins. `audit verify` checks that nobody changed it. |
-| `namespace` | `show` the tree, `rename`, `move` and `remove` folders and variables, `apply` a YAML file and `export` it. |
+| `namespace` | `show` the tree, `find` variables, `rename`, `move` and `remove` folders and variables, `apply` a YAML file and `export` it. |
 | `integrations` | `list` and `show` them, `apply` a YAML file and `export` it, `enable`, `disable`, `rename` and `remove` them, see the `plugins`, and give the token of an External driver. |
 | `gateways` | The plant gateways: `add` one and get the command for its computer, `list` and `show` them, get a `new-code` to replace the computer, `update` them to the version of the server, `edit` and `remove` them. |
 | `profiles` | `list` and `remove` the conversion profiles. |
+| `views` | What the operators see of the plant: `list` the views, also only those `--using` a variable or a folder, `export` them as YAML and `apply` it, `rename` and `remove` them. `views entry` is the one that each role sees first. |
+| `graphics` | The images and the symbols that the views show: `list` them, `add` files, `replace` the file of one, `download` it, `rename` and `remove` them, `export` them to a folder and `apply` it. |
 | `tenant settings` | Show the settings, `set` them and `reset` them. |
+| `tenant export`, `tenant import` | Take everything that a server has to another one, in a file with a password. |
+| `backups` | `list` the backups that the server keeps, or `create` one now. |
+| `providers` | `list`, `add`, `update` and `remove` the providers with whose accounts people log in, such as Google. |
+| `screens` | `list`, `register`, `update` and `revoke` the control room screens, which operators take with their PIN. |
 | `users`, `roles`, `service-accounts`, `tokens` | Who may log in, and what they may do. |
 
 What removes something asks first. A script answers with `--yes`.
@@ -62,6 +74,18 @@ Without `--every`, it shows each value when there are few, and intervals when th
 many. A download has them all. The days are those of the plant, whose time zone is the
 setting `general.time_zone`. A file has its name only once it is whole: until then it
 ends in `.part`.
+
+## Finding variables
+
+```sh
+cokuyo namespace find pump3 temperature
+cokuyo namespace find --folder /north --state bad,empty --order time
+```
+
+Each word must be in the path of the variable: in its name, or in that of a folder it is in.
+
+`cokuyo namespace apply line1.yaml --check` says what a file would create and change, without
+doing it.
 
 ## The alarms
 
@@ -112,6 +136,66 @@ cokuyo notifiers test "Plant mail" --to ana@example.com
 ```
 
 The first one shows the settings of a plugin. `export` never writes the secrets.
+
+## The views
+
+The views are drawn in the web app. In a file they can go from one server to another, or be
+kept with the rest of a project:
+
+```sh
+cokuyo views export Ovens --file ovens.yaml
+cokuyo views apply ovens.yaml
+cokuyo views entry set Ovens --role operator
+```
+
+```yaml
+views:
+  Ovens:
+    size: [1920, 1080]
+    elements:
+      - id: 1
+        type: tank
+        at: [100, 80]
+        size: [200, 300]
+        variables: {level: /north/tank/level}
+      - type: pipe
+        from: {element: 1, at: [200, 150]}
+        to: {at: [600, 230]}
+```
+
+The variables go by their paths, which must be in the server where the file is applied. The
+elements go from back to front, and only those that a connector is joined to need an `id`.
+`apply` removes no view, and the operators see each change at once. With `still: true`, nothing
+moves in a view, such as a fan that turns.
+
+## The images and the symbols
+
+```sh
+cokuyo graphics add hopper.svg photo.jpg
+cokuyo graphics export plant-graphics
+cokuyo graphics apply plant-graphics/graphics.yaml
+```
+
+They are SVG, PNG, JPEG or WebP, up to 5 MB each. A symbol is an SVG of up to 1 MB whose parts do
+something with the values. The web app has an editor for that, and in a file it is so:
+
+```yaml
+graphics:
+  Hopper:
+    file: hopper.svg
+    symbol:
+      data:
+        - {key: weight, name: Weight, kinds: [int, float]}
+        - {key: running, name: Running, kinds: [bool]}
+      actions:
+        - {part: level, datum: weight, fill: {empty_at: 0, full_at: 500}}
+        - {part: label, datum: weight, write: {decimals: 1}}
+        - {part: motor, datum: running, color: {cases: [{is: true, color: full}]}}
+```
+
+A part has the name that somebody gave it in the drawing program. What it does is one of `color`,
+`fill`, `turn`, `spin`, `move`, `show` and `write`. Apply the images and the symbols before the
+views that show them, which name them with `graphic`.
 
 ## What happened
 

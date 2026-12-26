@@ -1,4 +1,5 @@
 //! The commands against a simulated server, which answers what each test tells it.
+#![expect(clippy::result_large_err, reason = "a test makes few of them")]
 
 mod common;
 
@@ -58,6 +59,23 @@ impl Server {
     async fn start(
         answer: impl Fn(&str, &Bytes) -> Answer + Clone + Send + Sync + 'static,
     ) -> Self {
+        Self::with(answer, |_, _| {
+            Ok(session("refresh", Duration::from_secs(900)))
+        })
+        .await
+    }
+
+    /// One where `log_in` answers the login, and nothing else is asked.
+    async fn guarded(
+        log_in: impl Fn(&str, &Bytes) -> Answer + Clone + Send + Sync + 'static,
+    ) -> Self {
+        Self::with(|what, _| not_asked(what), log_in).await
+    }
+
+    async fn with(
+        answer: impl Fn(&str, &Bytes) -> Answer + Clone + Send + Sync + 'static,
+        log_in: impl Fn(&str, &Bytes) -> Answer + Clone + Send + Sync + 'static,
+    ) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
         let listener = listener.expect("a free port");
         let port = listener.local_addr().expect("an address").port();
@@ -72,7 +90,7 @@ impl Server {
                 .push((what.clone(), body.clone()));
             let done = match what.as_str() {
                 "POST /api/v1/auth/login" | "POST /api/v1/auth/service-login" => {
-                    Ok(session("refresh", Duration::from_secs(900)))
+                    log_in(&what, &body)
                 }
                 "GET /api/v1/auth/me" => Ok(me()),
                 _ => answer(&what, &body),
@@ -159,6 +177,7 @@ fn user(id: u64, name: &str, role: Which) -> api::User {
         email: format!("{}@example.com", name.to_lowercase()),
         roles: vec![api::RoleRef { role: Some(role) }],
         active: id != 2,
+        has_password: true,
         ..Default::default()
     }
 }
@@ -188,6 +207,193 @@ async fn a_person_logs_in_and_out() {
     person.run(&["whoami"]).fails(ended);
     person.run(&["context", "remove", &name]).says("is removed");
     person.run(&["whoami"]).fails("nobody is logged in");
+}
+
+/// The message of the login, which the SDK keeps for itself.
+#[derive(Clone, PartialEq, Message)]
+struct LogIn {
+    #[prost(string, tag = "4")]
+    code: String,
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_with_a_second_factor_gives_its_code() {
+    let server = Server::guarded(|_, body| {
+        let given = LogIn::decode(body.clone()).expect("the message");
+        if given.code == "123456" {
+            return Ok(session("refresh", Duration::from_secs(900)));
+        }
+        let error = api::Error {
+            code: api::ErrorCode::Unauthenticated.into(),
+            message: "the second factor is missing".to_owned(),
+            reason: api::ErrorReason::SecondFactorNeeded.into(),
+            ..Default::default()
+        };
+        Err((StatusCode::UNAUTHORIZED, error))
+    })
+    .await;
+    let person = Person::new("coded");
+    let login = ["login", &server.address, "--email", "ana@example.com"];
+    let login = [&login[..], &["--password-stdin", "--no-keychain"]].concat();
+    person.run_with(&login, PASSWORD).fails("--code is missing");
+    let login = [&login[..], &["--code", "123456"]].concat();
+    person.run_with(&login, PASSWORD).says("Logged in to");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_gets_an_email_or_a_link() {
+    const CREATE: &str = "POST /api/v1/users";
+    let ana = || user(1, "Ana", Which::BuiltIn(4));
+    let server = Server::start(move |what, _| match what {
+        "GET /api/v1/users" => {
+            let answer = api::ListUsersResponse {
+                users: vec![ana()],
+                ..Default::default()
+            };
+            Ok(answer.encode_to_vec())
+        }
+        CREATE => {
+            let invitation = api::Invitation {
+                sent: true,
+                ..Default::default()
+            };
+            let answer = api::CreateUserResponse {
+                user: Some(ana()),
+                invitation: Some(invitation),
+            };
+            Ok(answer.encode_to_vec())
+        }
+        "POST /api/v1/users/1/invitation" => {
+            let invitation = api::Invitation {
+                link: "https://plant/link#cky_1".to_owned(),
+                problem: "no route to host".to_owned(),
+                ..Default::default()
+            };
+            let answer = api::InviteUserResponse {
+                invitation: Some(invitation),
+            };
+            Ok(answer.encode_to_vec())
+        }
+        "DELETE /api/v1/users/1/second-factor" => Ok(Vec::new()),
+        _ => not_asked(what),
+    })
+    .await;
+    let person = server.log_in("guest");
+    let create = ["users", "create", "ana@example.com", "--name", "Ana"];
+    let create = [&create[..], &["--role", "viewer", "--invite"]].concat();
+    let sent = "An invitation was sent to ana@example.com. It works until ";
+    person.run(&create).says(sent);
+    let asked = server.asked::<api::CreateUserRequest>(CREATE);
+    assert!(asked[0].password.is_empty());
+
+    let again = person.run(&["users", "invite", "ana@example.com"]);
+    assert!(
+        again
+            .out
+            .starts_with("The email could not be sent: no route to host.")
+    );
+    assert!(
+        again.out.ends_with("\nhttps://plant/link#cky_1\n"),
+        "{again:?}"
+    );
+    let remove = ["users", "remove-second-factor", "1"];
+    person.run(&remove).fails("add --yes");
+    let remove = [&remove[..], &["--yes"]].concat();
+    person
+        .run(&remove)
+        .gives("ana@example.com logs in with the password alone.");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_provider_is_managed_without_showing_its_secret() {
+    const CREATE: &str = "POST /api/v1/providers";
+    let server = Server::start(|what, _| match what {
+        "GET /api/v1/providers" => {
+            let provider = api::Provider {
+                id: 5,
+                name: "Google".to_owned(),
+                issuer: "https://accounts.google.com".to_owned(),
+                client_id: "plant".to_owned(),
+                active: true,
+                revision: 9,
+            };
+            let answer = api::ListProvidersResponse {
+                providers: vec![provider],
+                return_address: "https://plant/sign-on".to_owned(),
+            };
+            Ok(answer.encode_to_vec())
+        }
+        CREATE | "PATCH /api/v1/providers/5" | "DELETE /api/v1/providers/5" => Ok(Vec::new()),
+        _ => not_asked(what),
+    })
+    .await;
+    let person = server.log_in("providers");
+    person.run(&["providers", "list"]).gives(
+        "ID  NAME    ADDRESS                      CLIENT ID  STATE\n\
+         5   Google  https://accounts.google.com  plant      active\n\n\
+         The address to register at each provider: https://plant/sign-on",
+    );
+    let issuer = ["--issuer", "https://accounts.google.com"];
+    let add = [&["providers", "add", "Google"][..], &issuer].concat();
+    let add = [&add[..], &["--client-id", "plant", "--secret-stdin"]].concat();
+    let added = person.run_with(&add, "a secret\n");
+    added.says("People can log in with Google");
+    let asked = server.asked::<api::CreateProviderRequest>(CREATE);
+    assert_eq!(asked[0].client_secret, "a secret");
+    let off = ["providers", "update", "Google", "--active", "false"];
+    person.run(&off).gives("Changed.");
+    let remove = ["providers", "remove", "5", "--yes"];
+    person.run(&remove).gives("The provider Google is removed.");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_control_room_screen_is_registered_and_revoked() {
+    const CREATE: &str = "POST /api/v1/screens";
+    const UPDATE: &str = "PATCH /api/v1/screens/9";
+    let server = Server::start(|what, _| match what {
+        "GET /api/v1/screens" => {
+            let viewer = api::RoleRef {
+                role: Some(api::role_ref::Role::BuiltIn(
+                    api::BuiltInRole::Viewer.into(),
+                )),
+            };
+            let screen = |id, name: &str, idle_ms| api::Screen {
+                id,
+                name: name.to_owned(),
+                roles: vec![viewer],
+                idle_ms,
+                revision: 4,
+                ..Default::default()
+            };
+            let answer = api::ListScreensResponse {
+                screens: vec![screen(9, "Pumps", None), screen(10, "Oven", Some(600_000))],
+                ..Default::default()
+            };
+            Ok(answer.encode_to_vec())
+        }
+        CREATE | UPDATE | "GET /api/v1/roles" | "DELETE /api/v1/screens/9" => Ok(Vec::new()),
+        _ => not_asked(what),
+    })
+    .await;
+    let person = server.log_in("screens");
+    person.run(&["screens", "list"]).gives(
+        "ID  NAME   ROLES   WITHOUT USE\n\
+         9   Pumps  viewer  settings\n\
+         10  Oven   viewer  10m",
+    );
+    let register = ["screens", "register", "K7QF-29XM", "--name", "Mill"];
+    let register = [&register[..], &["--role", "viewer", "--idle", "5m"]].concat();
+    person.run(&register).says("Mill is registered.");
+    let asked = server.asked::<api::RegisterScreenRequest>(CREATE);
+    assert_eq!(asked[0].code, "K7QF-29XM");
+    assert_eq!(asked[0].idle_ms, Some(300_000));
+    let update = ["screens", "update", "Pumps", "--idle", "settings"];
+    person.run(&update).gives("Changed.");
+    let asked = server.asked::<api::UpdateScreenRequest>(UPDATE);
+    assert_eq!((asked[0].idle_ms, asked[0].revision), (Some(0), Some(4)));
+    assert!(asked[0].roles.is_none());
+    let revoke = ["screens", "revoke", "9", "--yes"];
+    person.run(&revoke).gives("Pumps is revoked.");
 }
 
 /// Each refresh token works only once, and here no access token lasts, so every
@@ -238,6 +444,21 @@ async fn a_program_logs_in_with_its_token() {
     let other = program.run(&["whoami", "--context", "plant"]);
     other.fails("COKUYO_TOKEN is set");
     assert!(!program.folder.exists(), "it keeps nothing");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_status_is_only_of_whoever_sees_the_server() {
+    let server = Server::start(|what, _| match what {
+        what if what.starts_with("GET /api/v1/namespace/find?") => {
+            Ok(api::FindVariablesResponse::default().encode_to_vec())
+        }
+        what => not_asked(what),
+    })
+    .await;
+    let person = server.log_in("health");
+    person
+        .run(&["status"])
+        .fails("only whoever sees all the variables");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.6.0
+
+- Packages for Debian and Red Hat, archives for Linux and macOS, and a formula of Homebrew.
+- `users create --invite` and `users invite`: the user gets an email to choose how to log in, or
+  you get the link to give them when the server sends no emails.
+- `login` asks for the code of the second factor of whoever has one, or takes it with `--code`.
+  `users remove-second-factor` is for whoever lost it.
+- `providers`: `list`, `add`, `update` and `remove` the providers with whose accounts people can
+  log in, such as Google or Microsoft.
+- `screens`: `list`, `register`, `update` and `revoke` the control room screens, which stay on
+  without anybody logged in, and which operators take with their PIN.
+- `namespace find`: the variables with some words or in some state, such as those with a bad
+  value, in the order that is asked for, with what they have.
+- `namespace apply --check`: what a file would create and change, without doing it.
+- `views`: `list`, `rename` and `remove` the views of the operators, and take them from one
+  server to another in a YAML file with `export` and `apply`. `views list --using` says which
+  ones use a variable or a folder, and `views entry` which one each role sees first.
+- `backups`: `list` those that the server keeps, and `create` one now.
+- `tenant export` takes everything that a server has away in one file with a password, and
+  `tenant import` puts such a file in the place of what a server has.
+- `graphics`: `list`, `add`, `replace`, `download`, `rename` and `remove` the images and the
+  symbols that the views show, and take them from one server to another with `export` and
+  `apply`. `views list --showing` says which views have one.
+
 ## 0.5.0
 
 - `gateways`: the plant gateways, which run integrations at a plant that is far from the
