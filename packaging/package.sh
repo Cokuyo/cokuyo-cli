@@ -32,6 +32,8 @@ docker run --rm --workdir /source \
   --env VERSION --env MTIME="$MTIME" \
   "$image" sh packaging/linux.sh
 
+# The program would have the folders of whoever makes the package, with their name.
+export RUSTFLAGS="--remap-path-prefix=$HOME=/home"
 for computer in amd64:x86_64 arm64:aarch64; do
   mkdir -p "$work/macos-${computer%:*}"
   rustup target add "${computer#*:}-apple-darwin"
@@ -41,7 +43,9 @@ done
 
 for computer in linux-amd64 linux-arm64 macos-amd64 macos-arm64; do
   cp LICENSE README.md "$work/third-party-licenses.txt" "$work/$computer/"
-  tar -czf "$out/cokuyo-cli-$VERSION-$computer.tar.gz" -C "$work/$computer" .
+  # A Mac adds its own files, and that name again.
+  COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 --uname root --gname root \
+    -czf "$out/cokuyo-cli-$VERSION-$computer.tar.gz" -C "$work/$computer" .
 done
 sh packaging/homebrew.sh "$out" > "$out/cokuyo.rb"
 echo "The version $VERSION is in $out"
