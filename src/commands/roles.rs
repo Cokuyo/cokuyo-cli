@@ -397,6 +397,7 @@ impl Allowed {
                 "" => Scope::Everything(Everything {}),
                 folder => Scope::Folders(FolderList {
                     ids: vec![folder_id(client, folder).await?],
+                    paths: Vec::new(),
                 }),
             };
             rules.push(Rule {
@@ -453,7 +454,10 @@ mod tests {
                     actions: vec![FolderAction::Shelve.into()],
                     scope: Some(Scope::Everything(Everything {})),
                 },
-                rule(Scope::Folders(FolderList { ids: vec![4, 5] })),
+                rule(Scope::Folders(FolderList {
+                    ids: vec![4, 5],
+                    paths: Vec::new(),
+                })),
             ],
             tenant: vec![TenantAction::Audit.into()],
         };

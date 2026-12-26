@@ -1,6 +1,9 @@
 //! The commands against a simulated server, which answers what each test tells it.
 #![expect(clippy::result_large_err, reason = "a test makes few of them")]
 
+#[cfg(unix)]
+#[path = "commands/browser.rs"]
+mod browser;
 mod common;
 
 use std::sync::{Arc, Mutex};
@@ -989,6 +992,7 @@ async fn a_gateway_is_updated_with_a_file() {
             received: size / 3 * looks as u64,
             size,
             error: if state == Failed { "no light" } else { "" }.to_owned(),
+            translations: Default::default(),
         };
         api::Gateway {
             id: 4,

@@ -1,22 +1,30 @@
 //! `login`, `logout`, `whoami` and `password`.
 
+mod trust;
+mod way_back;
+mod web;
+
 use clap::Args;
 
 use cokuyo::{Client, Error, ErrorReason, Fingerprint, Login as SdkLogin};
 
 use crate::ask::{self, Passwords};
 use crate::commands::roles::{FolderPaths, describe, folder_paths};
-use crate::connect::{Who, key_changed, read_key};
+use crate::connect::{Who, read_key};
 use crate::contexts::{Context, Contexts, Home, Place, normal_address, read_name};
 use crate::error::{Failure, Result};
 use crate::output::{Output, note, plain, properties};
 use crate::sessions::Kept;
 
+use trust::Server;
+use web::Answer;
+
+/// Without any option, it opens your browser, where you let this command in.
 #[derive(Debug, Args)]
 pub(crate) struct Login {
     /// The server, such as https://planta-norte.
     address: String,
-    /// Your email. It is asked if it is not given.
+    /// Log in here with this email and its password, and not with a browser.
     #[arg(long)]
     email: Option<String>,
     /// The name of the context. It is that of the server if it is not given.
@@ -26,12 +34,16 @@ pub(crate) struct Login {
     /// `cokuyo-server init` shows.
     #[arg(long, value_name = "FINGERPRINT", value_parser = read_key)]
     key: Option<Fingerprint>,
+    /// Do not open a browser: show the address of the page, to open it on another computer or
+    /// phone, and ask for the code that it gives.
+    #[arg(long, conflicts_with_all = ["email", "password_stdin", "code"])]
+    no_browser: bool,
     /// Read the password from the standard input. A second line is the new
     /// password, for when it must be changed.
     #[arg(long)]
     password_stdin: bool,
-    /// The code that your authenticator app shows now, or one of your recovery codes. It is
-    /// asked if it is needed and not given.
+    /// The code that your authenticator app shows now, or one of your recovery codes, for
+    /// when you log in with a password. It is asked if it is needed and not given.
     #[arg(long)]
     code: Option<String>,
     /// Keep the session in a file that only you can read, and not in the keychain.
@@ -47,84 +59,84 @@ pub(crate) struct Password {
     password_stdin: bool,
 }
 
+/// Who logs in, and how.
+struct Somebody {
+    email: String,
+    how: SdkLogin,
+    /// What they log in with here, when it is not in a browser.
+    password: Option<(Passwords, String)>,
+}
+
 pub(crate) async fn login(login: Login, context: Option<&str>, output: &Output) -> Result<()> {
     if context.is_some() {
         return Err(Failure::new(
             "--context is of the other commands; here it is --name",
         ));
     }
-    let address = normal_address(&login.address);
     let home = Home::find()?;
     let contexts = Contexts::load(&home)?;
-    let email = match login.email {
-        Some(email) => email,
-        None => ask::line("Email", "--email")?,
+    let mut server = Server::new(normal_address(&login.address), login.key, &contexts)?;
+    let is_here = login.email.is_some() || login.password_stdin || login.code.is_some();
+    let answer = if !is_here && ask::is_somebody_there() {
+        web::ask(&mut server, login.no_browser).await?
+    } else {
+        Answer::Password(login.email.clone())
+    };
+    let (email, given) = match answer {
+        Answer::Allowed(email, how) => (email, Some(how)),
+        Answer::Password(Some(email)) => (email, None),
+        Answer::Password(None) => (ask::line("Email", "--email")?, None),
     };
     // The server does not tell capital letters apart either.
     let email = email.trim().to_lowercase();
-    let name = login.name;
-    let name = name.unwrap_or_else(|| contexts.name_for(&address, &email));
+    let name = login.name.clone();
+    let name = name.unwrap_or_else(|| contexts.name_for(&server.address, &email));
     if let Some(context) = contexts.contexts.get(&name)
-        && (context.address != address || context.email != email)
+        && (context.address != server.address || context.email != email)
     {
+        if let Some(how) = given {
+            // Nobody would use the session that it has just been given.
+            server.builder().connect(how).await?.log_out().await?;
+        }
         return Err(Failure::new(format_args!(
             "the context {name} is of {} at {}; give another --name, or remove it with `cokuyo \
              context remove {name}`",
             context.email, context.address
         )));
     }
+    let somebody = match given {
+        Some(how) => Somebody {
+            email,
+            how,
+            password: None,
+        },
+        None => with_password(email, &login)?,
+    };
 
     let place = if login.no_keychain {
         Place::File
     } else {
         Place::Keychain
     };
-    let kept = Kept::of_login(&home, &name, &address, place);
-    let mut passwords = Passwords::new(login.password_stdin)?;
-    let password = passwords.current("Password")?;
-    let mut how = SdkLogin::password(&email, &password).keep_in(kept.clone());
-    if let Some(code) = &login.code {
-        how = how.code(code);
-    }
-    // Another user of the same server has already trusted its key.
-    let known = contexts.contexts.iter().find_map(|(name, context)| {
-        let key = context.key.as_deref();
-        key.filter(|_| context.address == address)
-            .map(|key| (name, key))
-    });
-    let mut key = login.key;
-    if key.is_none()
-        && let Some((_, known)) = known
-    {
-        key = Some(read_key(known)?);
-    }
-    let client = match connect(&address, key, how.clone()).await {
-        Err(Error::Untrusted(now)) => {
-            if let Some((name, before)) = known
-                && login.key.is_none()
-            {
-                return Err(key_changed(&address, name, before, now));
-            }
-            trust(&address, login.key, now)?;
-            key = Some(now);
-            connect(&address, key, how.clone()).await
-        }
-        connected => connected,
-    };
-    let client = match client {
+    let kept = Kept::of_login(&home, &name, &server.address, place);
+    let how = somebody.how.keep_in(kept.clone());
+    let connected = server
+        .first(async |builder| builder.connect(how.clone()).await)
+        .await?;
+    let client = match connected {
         Err(Error::Server(error)) if error.reason == Some(ErrorReason::SecondFactorNeeded) => {
             let question = "The code of your authenticator app, or a recovery code";
             let code = ask::line(question, "--code")?;
-            connect(&address, key, how.code(code)).await?
+            server.builder().connect(how.code(code)).await?
         }
         connected => connected?,
     };
 
     let account = client.account().await?;
     let context = Context {
-        address: address.clone(),
-        email,
-        key: key.map(|key| key.to_string()),
+        address: server.address.clone(),
+        email: somebody.email,
+        key: server.key.map(|key| key.to_string()),
         session: kept.place(),
     };
     Contexts::change(&home, |contexts| {
@@ -139,7 +151,9 @@ pub(crate) async fn login(login: Login, context: Option<&str>, output: &Output) 
             file.display()
         ));
     }
-    if account.must_change_password {
+    if account.must_change_password
+        && let Some((mut passwords, password)) = somebody.password
+    {
         note("An administrator chose your password, so you have to choose another.");
         let new = passwords.new_one("New password")?;
         client.change_password(&password, &new).await?;
@@ -147,8 +161,9 @@ pub(crate) async fn login(login: Login, context: Option<&str>, output: &Output) 
     let account = client.account().await?;
     if account.must_add_second_factor {
         note(format_args!(
-            "This server asks everybody for a second factor. Add yours in {address}, and then \
-             you can go on here."
+            "This server asks everybody for a second factor. Add yours in {}, and then you can \
+             go on here.",
+            server.address
         ));
     }
     output.show(&account, || {
@@ -157,44 +172,18 @@ pub(crate) async fn login(login: Login, context: Option<&str>, output: &Output) 
     })
 }
 
-async fn connect(
-    address: &str,
-    key: Option<Fingerprint>,
-    how: SdkLogin,
-) -> std::result::Result<Client, Error> {
-    let mut builder = Client::builder(address).is_cli();
-    if let Some(key) = key {
-        builder = builder.trust_key(key);
+fn with_password(email: String, login: &Login) -> Result<Somebody> {
+    let mut passwords = Passwords::new(login.password_stdin)?;
+    let password = passwords.current("Password")?;
+    let mut how = SdkLogin::password(&email, &password);
+    if let Some(code) = &login.code {
+        how = how.code(code);
     }
-    builder.connect(how).await
-}
-
-/// Asks whether to trust a server that is seen for the first time.
-fn trust(address: &str, given: Option<Fingerprint>, now: Fingerprint) -> Result<()> {
-    if let Some(given) = given {
-        return Err(Failure::new(format_args!(
-            "{address} has another key\n  given: {given}\n  now:   {now}"
-        )));
-    }
-    let what = format!(
-        "This computer does not trust the certificate of {address}. The fingerprint of its key \
-         is\n  {now}"
-    );
-    if !ask::is_somebody_there() {
-        return Err(Failure::new(format_args!(
-            "{what}\nIf it is the one that `cokuyo-server init` showed, give it with --key"
-        )));
-    }
-    note(what);
-    note(
-        "It should be the one that `cokuyo-server init` showed, and the process log of the server.",
-    );
-    if ask::is_sure("Do you trust it?")? {
-        return Ok(());
-    }
-    Err(Failure::new(
-        "the server is not trusted, and your password was not sent",
-    ))
+    Ok(Somebody {
+        email,
+        how,
+        password: Some((passwords, password)),
+    })
 }
 
 pub(crate) async fn logout(client: &Client) -> Result<()> {
