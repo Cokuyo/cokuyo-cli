@@ -48,16 +48,22 @@ impl Plant {
             running: None,
         };
         let mut init = plant.command();
-        init.args(["init", "server", "--plant-name", "Planta Norte"])
-            .args([
-                "--admin-email",
-                "ana@example.com",
-                "--admin-password-file",
-                "-",
-            ])
-            .args(["--names", "plant.example", "--port", &port.to_string()])
-            .arg("--data-folder")
-            .arg(plant.folder.join("data"));
+        init.args([
+            "init",
+            "server",
+            "--accept-eula",
+            "--plant-name",
+            "Planta Norte",
+        ])
+        .args([
+            "--admin-email",
+            "ana@example.com",
+            "--admin-password-file",
+            "-",
+        ])
+        .args(["--names", "plant.example", "--port", &port.to_string()])
+        .arg("--data-folder")
+        .arg(plant.folder.join("data"));
         let mut init = init
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -518,7 +524,7 @@ integrations:
     let computer = Computer::new();
     let join = added.out.split("cokuyo-server ").nth(1).expect("a command");
     computer.run(
-        join,
+        &format!("{join} --accept-eula"),
         "This machine is now the gateway north of Planta Norte.",
     );
     let since = Instant::now();
@@ -1078,7 +1084,11 @@ fn a_whole_tenant_goes_to_another_server() {
         if trail.out.contains("tenant_imported") {
             break;
         }
-        assert!(since.elapsed() < PATIENCE, "{trail:?}, {:?}", bea.run(&["audit"]));
+        assert!(
+            since.elapsed() < PATIENCE,
+            "{trail:?}, {:?}",
+            bea.run(&["audit"])
+        );
         sleep(Duration::from_millis(100));
     }
     std::fs::remove_dir_all(&folder).expect("removed");

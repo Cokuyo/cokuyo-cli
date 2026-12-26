@@ -1,0 +1,12 @@
+The cokuyo command has inside the libraries of this list, each one with its license.
+
+{{#each licenses}}
+--------------------------------------------------------------------------------
+{{{name}}}, of:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

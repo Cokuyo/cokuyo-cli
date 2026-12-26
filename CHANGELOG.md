@@ -2,6 +2,7 @@
 
 ## 0.6.0
 
+- Packages for Debian and Red Hat, archives for Linux and macOS, and a formula of Homebrew.
 - `users create --invite` and `users invite`: the user gets an email to choose how to log in, or
   you get the link to give them when the server sends no emails.
 - `login` asks for the code of the second factor of whoever has one, or takes it with `--code`.

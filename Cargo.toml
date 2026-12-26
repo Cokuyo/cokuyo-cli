@@ -7,7 +7,7 @@ rust-version = "1.94"
 license = "MIT"
 repository = "https://github.com/Cokuyo/cokuyo-cli"
 readme = "README.md"
-# It is installed from its source or, later, from packages.
+# It is installed from packages or from its source.
 publish = false
 
 [[bin]]

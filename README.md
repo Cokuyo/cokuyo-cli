@@ -20,11 +20,16 @@ anything may change.
 
 ## Installing it
 
-For now it is compiled from its source, with [Rust](https://rustup.rs):
+| System | How |
+| --- | --- |
+| macOS, and Linux with Homebrew | `brew install cokuyo/tap/cokuyo` |
+| Debian, Ubuntu, Raspberry Pi OS | The package `cokuyo-cli`, from the repository of the server or as a `.deb` file |
+| Red Hat, Rocky, Alma, Fedora | The package `cokuyo-cli`, from the repository of the server or as an `.rpm` file |
+| Any other | An archive with the program, or `cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli` with [Rust](https://rustup.rs) |
 
-```sh
-cargo install --locked --git https://github.com/Cokuyo/cokuyo-cli
-```
+The packages and the archives are in the
+[releases](https://github.com/Cokuyo/cokuyo-cli/releases). The server does not need it, and it does
+not need the server in the same computer.
 
 ## Commands
 
